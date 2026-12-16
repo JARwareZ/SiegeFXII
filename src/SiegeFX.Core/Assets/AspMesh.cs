@@ -121,10 +121,18 @@ public sealed class AspMesh
         var skinWeightList = new List<Vector4>();
         var skinBoneList   = new List<uint>();
         var sawWcrn = false;
+        var sawActiveWeight = false;
         Vector3[] positions;
         Corner[] corners;
         int[] tris;
         int vertPosBase = 0, cornerBase = 0;
+        // Per-submesh state: DS2 v4.1/v5.0 omits BCRN and stores the full corner
+        // record (normal/color/UV + skin) in WCRN. A following BVMP maps each
+        // vertex to the corners that reference it, resolving Corner.VertexIndex.
+        bool curSubmeshHasBcrn = false;
+        bool curSubmeshCornersFromWcrn = false;
+        int curSubmeshVertCount = 0;
+        int curSubmeshWcrnCount = 0;
         int declaredNumBones = 0;
         // BMSH must appear once, before any chunk that depends on its declared counts
         // (BONH/RPOS size against numBones; the submesh cycle BVTX/BCRN/WCRN/BTRI assumes
@@ -145,11 +153,15 @@ public sealed class AspMesh
         // BSMM record, indexed off the current global triList triangle count.
         var subsetList = new List<Subset>();
 
-        foreach (var chunk in chunks)
+        for (var chunkIndex = 0; chunkIndex < chunks.Count; chunkIndex++)
         {
+            var chunk = chunks[chunkIndex];
             if (chunk.Offset + 8 > data.Length)
                 throw new InvalidDataException($"ASP chunk {chunk.Id} header past EOF at 0x{chunk.Offset:X8}");
-            var body = data.AsSpan(chunk.Offset + 8);
+            // Bound each body at the next known chunk so count-based parsers cannot
+            // silently read into following chunks (or past the end of the file).
+            var chunkEnd = chunkIndex + 1 < chunks.Count ? chunks[chunkIndex + 1].Offset : data.Length;
+            var body = data.AsSpan(chunk.Offset + 8, Math.Max(0, chunkEnd - (chunk.Offset + 8)));
             var id = chunk.Id;
 
             if (id == new FourCC('B','M','S','H'))
@@ -233,9 +245,11 @@ public sealed class AspMesh
                 // pairs feed Subsets so multi-texture characters render with the right
                 // texture per face span (Phase 21d-2a-i).
                 if (body.Length < 4) throw new InvalidDataException("BSMM body missing numSubTextures");
-                curSubTextures = (int)BinaryPrimitives.ReadUInt32LittleEndian(body);
-                if (curSubTextures <= 0 || curSubTextures > 4096)
-                    throw new InvalidDataException($"BSMM numSubTextures {curSubTextures} out of plausible range");
+                var rawSubTextures = BinaryPrimitives.ReadUInt32LittleEndian(body);
+                if (rawSubTextures > 4096)
+                    throw new InvalidDataException($"BSMM numSubTextures {rawSubTextures} out of plausible range");
+                // DS2 empty submeshes (removed LOD slots) carry BSMM with nsub=0.
+                curSubTextures = (int)rawSubTextures;
                 if (body.Length < 4 + curSubTextures * 8)
                     throw new InvalidDataException("BSMM body truncated mid-record");
                 curBsmmRecords.Clear();
@@ -252,7 +266,11 @@ public sealed class AspMesh
                 // live in the flattened arrays so subsequent BCRN/BTRI can offset into them.
                 vertPosBase = positionList.Count;
                 cornerBase  = cornerList.Count;
+                curSubmeshHasBcrn = false;
+                curSubmeshCornersFromWcrn = false;
+                curSubmeshWcrnCount = 0;
                 var count = ReadChunkCount(body, stride: 12, chunkName: "BVTX");
+                curSubmeshVertCount = count;
                 for (var i = 0; i < count; i++)
                 {
                     var b = body.Slice(4 + i * 12, 12);
@@ -269,6 +287,7 @@ public sealed class AspMesh
                 // [20..24) reserved (observed zero), [24..32) uv. Translate vertIndex
                 // from submesh-local to the flattened positions array via vertPosBase.
                 var count = ReadChunkCount(body, stride: 32, chunkName: "BCRN");
+                curSubmeshHasBcrn = true;
                 for (var i = 0; i < count; i++)
                 {
                     var b = body.Slice(4 + i * 32, 32);
@@ -303,7 +322,28 @@ public sealed class AspMesh
                 // submesh block, so the write target is cornerBase .. cornerBase+count.
                 // Decimal version form: low byte is major, high byte is minor (major*10+minor).
                 var count = ReadChunkCount(body, stride: 56, chunkName: "WCRN");
-                if (cornerBase + count > skinWeightList.Count)
+                if (!curSubmeshHasBcrn)
+                {
+                    // DS2 v4.1/v5.0 drops BCRN: WCRN is the only corner record and
+                    // carries normal/color/UV alongside the skin weights. BVMP after
+                    // this chunk assigns each corner its BVTX vertex index.
+                    curSubmeshCornersFromWcrn = true;
+                    curSubmeshWcrnCount = count;
+                    for (var i = 0; i < count; i++)
+                    {
+                        var b = body.Slice(4 + i * 56, 56);
+                        var nx = BinaryPrimitives.ReadSingleLittleEndian(b.Slice(32));
+                        var ny = BinaryPrimitives.ReadSingleLittleEndian(b.Slice(36));
+                        var nz = BinaryPrimitives.ReadSingleLittleEndian(b.Slice(40));
+                        var color = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(44));
+                        var u = BinaryPrimitives.ReadSingleLittleEndian(b.Slice(48));
+                        var v = BinaryPrimitives.ReadSingleLittleEndian(b.Slice(52));
+                        cornerList.Add(new Corner(-1, new Vector3(nx, ny, nz), color, new Vector2(u, v)));
+                        skinWeightList.Add(Vector4.Zero);
+                        skinBoneList.Add(0u);
+                    }
+                }
+                else if (cornerBase + count > skinWeightList.Count)
                     throw new InvalidDataException(
                         $"WCRN has {count} entries but preceding BCRN only contributed {skinWeightList.Count - cornerBase}");
                 var wdec = (chunk.VersionRaw & 0xFF) * 10 + ((chunk.VersionRaw >> 8) & 0xFF);
@@ -331,8 +371,47 @@ public sealed class AspMesh
                     }
                     skinWeightList[cornerBase + i] = new Vector4(w0, w1, w2, w3);
                     skinBoneList  [cornerBase + i] = (uint)bi0 | ((uint)bi1 << 8) | ((uint)bi2 << 16) | ((uint)bi3 << 24);
+                    if (w0 > 0f || w1 > 0f || w2 > 0f || w3 > 0f) sawActiveWeight = true;
                 }
                 sawWcrn = true;
+            }
+            else if (id == new FourCC('B','V','M','P'))
+            {
+                // DS2 vertex→corner map: one count-prefixed list of submesh-local
+                // WCRN corner indices per BVTX vertex. Only needed when BCRN was
+                // omitted and corners came from WCRN; DS1 files ignore this chunk.
+                if (!curSubmeshCornersFromWcrn) continue;
+                if (body.Length == 0)
+                {
+                    if (curSubmeshVertCount != 0 || curSubmeshWcrnCount != 0)
+                        throw new InvalidDataException("BVMP body missing for non-empty submesh");
+                    continue;
+                }
+                var pos = 0;
+                for (var v = 0; v < curSubmeshVertCount; v++)
+                {
+                    if (pos + 4 > body.Length)
+                        throw new InvalidDataException($"BVMP truncated at vertex {v}");
+                    var n = BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(pos));
+                    pos += 4;
+                    if (n > 4096 || pos + (long)n * 4 > body.Length)
+                        throw new InvalidDataException($"BVMP vertex {v} corner count {n} past chunk end");
+                    for (var k = 0; k < (int)n; k++)
+                    {
+                        var ci = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(pos));
+                        pos += 4;
+                        if ((uint)ci >= (uint)curSubmeshWcrnCount)
+                            throw new InvalidDataException(
+                                $"BVMP vertex {v} references corner {ci} (corners={curSubmeshWcrnCount})");
+                        var gi = cornerBase + ci;
+                        if (cornerList[gi].VertexIndex >= 0)
+                            throw new InvalidDataException($"BVMP maps corner {ci} more than once");
+                        cornerList[gi] = cornerList[gi] with { VertexIndex = vertPosBase + v };
+                    }
+                }
+                for (var ci = 0; ci < curSubmeshWcrnCount; ci++)
+                    if (cornerList[cornerBase + ci].VertexIndex < 0)
+                        throw new InvalidDataException($"BVMP did not map WCRN corner {ci}");
             }
             else if (id == new FourCC('B','T','R','I'))
             {
@@ -500,9 +579,11 @@ public sealed class AspMesh
             Array.Fill(boneParents, -1);
         }
 
-        // Publish skin arrays only when WCRN was present — static meshes stay zero-cost.
-        var skinWeights = sawWcrn ? skinWeightList.ToArray() : Array.Empty<Vector4>();
-        var skinBones   = sawWcrn ? skinBoneList.ToArray()   : Array.Empty<uint>();
+        // Publish skin arrays only when WCRN carried an active weight — DS2 static
+        // meshes still emit WCRN as their corner record with all-zero weights.
+        var hasSkin = sawWcrn && sawActiveWeight;
+        var skinWeights = hasSkin ? skinWeightList.ToArray() : Array.Empty<Vector4>();
+        var skinBones   = hasSkin ? skinBoneList.ToArray()   : Array.Empty<uint>();
 
         // Phase 21d-2a-i — if the file produced triangles but no BSMM records (very old
         // single-texture meshes), emit a single fallback subset covering all faces so
