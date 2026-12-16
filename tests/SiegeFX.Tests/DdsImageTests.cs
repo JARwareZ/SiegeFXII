@@ -20,6 +20,15 @@ public class DdsImageTests
         return b;
     }
 
+    static byte[] Dxt1(ushort c0, ushort c1, uint indices)
+    {
+        var b = Header(width: 4, height: 4, payload: 8);
+        BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(128), c0);
+        BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(130), c1);
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(132), indices);
+        return b;
+    }
+
     [Fact]
     public void LoadsHeaderAndDefaultsMissingMipCount()
     {
@@ -38,5 +47,17 @@ public class DdsImageTests
         Assert.Throws<InvalidDataException>(() => DdsImage.Load(Header("DXT5")));
         Assert.Throws<InvalidDataException>(() => DdsImage.Load(Header(payload: 4)));
         Assert.Throws<InvalidDataException>(() => DdsImage.Load(Header(width: 0)));
+    }
+
+    [Fact]
+    public void DecodesDxt1OpaqueAndTransparentBlocks()
+    {
+        var red = DdsImage.Load(Dxt1(0xF800, 0x07E0, 0)).GetRgba();
+        Assert.Equal(64, red.Length);
+        Assert.Equal(new byte[] { 255, 0, 0, 255 }, red[..4]);
+        Assert.Equal(new byte[] { 255, 0, 0, 255 }, red[60..64]);
+
+        var clear = DdsImage.Load(Dxt1(0, 0, uint.MaxValue)).GetRgba();
+        Assert.Equal(new byte[] { 0, 0, 0, 0 }, clear[..4]);
     }
 }

@@ -91,4 +91,93 @@ public sealed class DdsImage
             throw new InvalidDataException(
                 $"DDS pixel data truncated: need {need} bytes, have {Data.Length}");
     }
+
+    /// <summary>Decodes the top mip into top-down RGBA (four bytes per pixel).</summary>
+    public byte[] GetRgba()
+    {
+        int blocksX = (Width + 3) / 4;
+        int blocksY = (Height + 3) / 4;
+        var rgba = new byte[Width * Height * 4];
+        Span<byte> block = stackalloc byte[64];
+
+        int offset = HeaderSize;
+        for (int by = 0; by < blocksY; by++)
+        {
+            for (int bx = 0; bx < blocksX; bx++, offset += BlockBytes)
+            {
+                DecodeBlock(Data.AsSpan(offset, BlockBytes), block);
+                CopyBlock(block, rgba, bx, by);
+            }
+        }
+        return rgba;
+    }
+
+    void DecodeBlock(ReadOnlySpan<byte> block, Span<byte> pixels)
+    {
+        DecodeColorBlock(block, pixels);
+    }
+
+    static void DecodeColorBlock(ReadOnlySpan<byte> block, Span<byte> pixels)
+    {
+        ushort c0 = BinaryPrimitives.ReadUInt16LittleEndian(block[..2]);
+        ushort c1 = BinaryPrimitives.ReadUInt16LittleEndian(block[2..4]);
+        Span<byte> palette = stackalloc byte[16];
+        Expand565(c0, palette[..4]);
+        Expand565(c1, palette[4..8]);
+
+        if (c0 <= c1)
+        {
+            for (int i = 0; i < 3; i++)
+                palette[8 + i] = (byte)((palette[i] + palette[4 + i]) / 2);
+            palette[11] = 255;
+            palette[12] = 0;
+            palette[13] = 0;
+            palette[14] = 0;
+            palette[15] = 0;
+        }
+        else
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                palette[8 + i] = (byte)((2 * palette[i] + palette[4 + i]) / 3);
+                palette[12 + i] = (byte)((palette[i] + 2 * palette[4 + i]) / 3);
+            }
+            palette[11] = 255;
+            palette[15] = 255;
+        }
+
+        uint indices = BinaryPrimitives.ReadUInt32LittleEndian(block[4..8]);
+        for (int i = 0; i < 16; i++)
+        {
+            int index = (int)((indices >> (i * 2)) & 3);
+            palette.Slice(index * 4, 4).CopyTo(pixels.Slice(i * 4, 4));
+        }
+    }
+
+    static void Expand565(ushort color, Span<byte> rgba)
+    {
+        int r = (color >> 11) & 31;
+        int g = (color >> 5) & 63;
+        int b = color & 31;
+        rgba[0] = (byte)((r << 3) | (r >> 2));
+        rgba[1] = (byte)((g << 2) | (g >> 4));
+        rgba[2] = (byte)((b << 3) | (b >> 2));
+        rgba[3] = 255;
+    }
+
+    void CopyBlock(ReadOnlySpan<byte> block, byte[] rgba, int bx, int by)
+    {
+        for (int py = 0; py < 4; py++)
+        {
+            int y = by * 4 + py;
+            if (y >= Height) continue;
+            int row = y * Width * 4;
+            for (int px = 0; px < 4; px++)
+            {
+                int x = bx * 4 + px;
+                if (x >= Width) continue;
+                block.Slice((py * 4 + px) * 4, 4).CopyTo(rgba.AsSpan(row + x * 4, 4));
+            }
+        }
+    }
 }
