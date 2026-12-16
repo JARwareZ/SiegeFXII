@@ -45,6 +45,7 @@ try
         "mood"      => DispatchMood(args[1..]),
         "ui"        => DispatchUi(args[1..]),
         "flm"       => DispatchFlm(args[1..]),
+        "flick"     => DispatchFlick(args[1..]),
         "music"     => DispatchMusic(args[1..]),
         "tsd"       => DispatchTsd(args[1..]),
         "quests"    => DispatchQuests(args[1..]),
@@ -97,6 +98,8 @@ static void PrintUsage()
     Console.WriteLine("  siegefx dds  info    <file.dds>");
     Console.WriteLine("  siegefx dds  decode  <file.dds> [out.png]");
     Console.WriteLine("  siegefx dds  fuzz    <tank>");
+    Console.WriteLine("  siegefx flick info  <file.flick>");
+    Console.WriteLine("  siegefx flick fuzz  <tank>");
     Console.WriteLine("  siegefx asp  info       <file.asp>");
     Console.WriteLine("  siegefx asp  subsets    <file.asp>");
     Console.WriteLine("  siegefx asp  trace-pose <file.asp> [prs-file] [time-frac]");
@@ -11680,6 +11683,100 @@ static int CmdTemplateAttrDump(string[] a)
         Console.WriteLine($"=== {cur.Name} (from {cur.SourcePath}) ===");
         Dump(cur.Node, 0);
     }
+    return 0;
+}
+
+static int DispatchFlick(string[] a)
+{
+    if (a.Length == 0) { Console.Error.WriteLine("usage: siegefx flick <info|fuzz> ..."); return 1; }
+    return a[0].ToLowerInvariant() switch
+    {
+        "info" => CmdFlickInfo(a[1..]),
+        "fuzz" => CmdFlickFuzz(a[1..]),
+        _      => UnknownCommand("flick " + a[0]),
+    };
+}
+
+static void TallyFlickBlock(FlickBlock? block, ref int statements, ref int commands,
+    ref int ifs, ref int branches, ref int labels)
+{
+    if (block is null) return;
+    foreach (var st in block.Statements)
+    {
+        statements++;
+        switch (st.Kind)
+        {
+            case FlickStatementKind.Command: commands++; break;
+            case FlickStatementKind.If: ifs++; break;
+            case FlickStatementKind.Branch: branches++; break;
+            case FlickStatementKind.Label: labels++; break;
+        }
+        TallyFlickBlock(st.Body, ref statements, ref commands, ref ifs, ref branches, ref labels);
+        TallyFlickBlock(st.ElseBody, ref statements, ref commands, ref ifs, ref branches, ref labels);
+    }
+}
+
+static int CmdFlickInfo(string[] a)
+{
+    if (a.Length != 1) { Console.Error.WriteLine("usage: siegefx flick info <file.flick>"); return 1; }
+    var doc = FlickDocument.Load(File.ReadAllBytes(a[0]));
+    int statements = 0, commands = 0, ifs = 0, branches = 0, labels = 0;
+    int decls = 0, threads = 0;
+    foreach (var sec in doc.Sections)
+    {
+        decls += sec.Declarations.Count;
+        threads += sec.Threads.Count;
+        foreach (var t in sec.Threads)
+            TallyFlickBlock(t.Body, ref statements, ref commands, ref ifs, ref branches, ref labels);
+    }
+    Console.WriteLine($"File         : {a[0]}");
+    Console.WriteLine($"Sections     : {doc.Sections.Count}");
+    Console.WriteLine($"Threads      : {threads}");
+    Console.WriteLine($"Declarations : {decls}");
+    Console.WriteLine($"Statements   : {statements} (commands={commands}, ifs={ifs}, branches={branches}, labels={labels})");
+    Console.WriteLine($"Diagnostics  : {doc.Diagnostics.Count}");
+    foreach (var d in doc.Diagnostics) Console.WriteLine($"  line {d.Line}: {d.Message}");
+    foreach (var sec in doc.Sections.Take(12))
+        Console.WriteLine($"  [{sec.Name}] decls={sec.Declarations.Count} threads={sec.Threads.Count} entry={sec.Entry ?? "-"}");
+    return 0;
+}
+
+static int CmdFlickFuzz(string[] a)
+{
+    if (a.Length != 1) { Console.Error.WriteLine("usage: siegefx flick fuzz <tank>"); return 1; }
+    using var tank = TankFile.Open(a[0]);
+    var reader = new TankReader(tank);
+    int files = 0, clean = 0, withDiag = 0, sections = 0, threads = 0, decls = 0;
+    int statements = 0, commands = 0, ifs = 0, branches = 0, labels = 0;
+    long bytes = 0;
+    foreach (var path in reader.ListFiles())
+    {
+        if (!path.EndsWith(".flick", StringComparison.OrdinalIgnoreCase)) continue;
+        files++;
+        try
+        {
+            var data = reader.ExtractToMemory(path);
+            bytes += data.Length;
+            var doc = FlickDocument.Load(data);
+            sections += doc.Sections.Count;
+            if (doc.HasDiagnostics) withDiag++; else clean++;
+            foreach (var sec in doc.Sections)
+            {
+                decls += sec.Declarations.Count;
+                threads += sec.Threads.Count;
+                foreach (var t in sec.Threads)
+                    TallyFlickBlock(t.Body, ref statements, ref commands, ref ifs, ref branches, ref labels);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"  [parse-fail] {path}: {ex.Message}");
+            withDiag++;
+        }
+    }
+    Console.WriteLine($"fuzzed {files} .flick file(s), {bytes:N0} bytes; {clean} clean, {withDiag} with diagnostics/rejected");
+    Console.WriteLine($"  sections={sections} threads={threads} declarations={decls} statements={statements}");
+    Console.WriteLine($"  commands={commands} ifs={ifs} branches={branches} labels={labels}");
     return 0;
 }
 
