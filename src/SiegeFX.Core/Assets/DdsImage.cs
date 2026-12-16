@@ -116,6 +116,27 @@ public sealed class DdsImage
         return rgba;
     }
 
+    /// <summary>Converts the decoded top mip to the engine's bottom-up BGRA layout.</summary>
+    public RawImage ToRawImage()
+    {
+        var rgba = GetRgba();
+        var pixels = new byte[Width * Height * 4];
+        int stride = Width * 4;
+        for (int y = 0; y < Height; y++)
+        {
+            int src = y * stride;
+            int dst = (Height - 1 - y) * stride;
+            for (int x = 0; x < Width; x++, src += 4, dst += 4)
+            {
+                pixels[dst + 0] = rgba[src + 2];
+                pixels[dst + 1] = rgba[src + 1];
+                pixels[dst + 2] = rgba[src + 0];
+                pixels[dst + 3] = rgba[src + 3];
+            }
+        }
+        return new RawImage(Width, Height, 1, 0, pixels);
+    }
+
     void DecodeBlock(ReadOnlySpan<byte> block, Span<byte> pixels)
     {
         switch (Format)

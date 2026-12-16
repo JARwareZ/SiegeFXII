@@ -86,4 +86,19 @@ public class DdsImageTests
         Assert.Equal(new byte[] { 255, 255, 255, 218 }, rgba[..4]);
         Assert.Equal(255, rgba[7]);
     }
+
+    [Fact]
+    public void ToRawImageFlipsRowsAndSwizzlesToBgra()
+    {
+        // 4x8 DXT1: top block red, bottom block green.
+        var dds = Header(width: 4, height: 8, payload: 16);
+        BinaryPrimitives.WriteUInt16LittleEndian(dds.AsSpan(128), 0xF800);
+        BinaryPrimitives.WriteUInt16LittleEndian(dds.AsSpan(136), 0x07E0);
+
+        var raw = RawImage.Load(dds);
+        Assert.Equal((4, 8, 1), (raw.Width, raw.Height, raw.SurfaceCount));
+        Assert.Equal(new byte[] { 0, 255, 0, 255 }, raw.Pixels[..4]);
+        Assert.Equal(new byte[] { 0, 0, 255, 255 }, raw.Pixels[^4..]);
+        Assert.Equal(raw.Pixels, DdsImage.Load(dds).ToRawImage().Pixels);
+    }
 }
