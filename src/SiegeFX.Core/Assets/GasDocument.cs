@@ -59,11 +59,18 @@ public sealed class GasDocument
         private const int MaxBlockDepth = 512;
 
         private readonly string _src;
+        private readonly bool _allowEofClose;
         private int _pos;
         private int _line = 1;
         private int _depth;
 
-        public Parser(string src) { _src = src; }
+        public Parser(string src)
+        {
+            _src = src;
+            // DS2 ships multi-line files with a missing final '}'. Keep rejecting a
+            // single-line fragment like "[a] { x = 1; " as malformed (DS1 contract).
+            _allowEofClose = src.IndexOf('\n') >= 0;
+        }
 
         public BlockContents ParseContents(char closing)
         {
@@ -75,7 +82,11 @@ public sealed class GasDocument
                 SkipTrivia();
                 if (_pos >= _src.Length)
                 {
-                    if (closing != '\0')
+                    // DS2 ships several files whose final block brace is missing
+                    // (mp_background_01.gas ends after its last attribute, emotes.gas and
+                    // door_triggered.gas close their last child but not the parent). The
+                    // retail engine accepts EOF as an implicit close.
+                    if (closing != '\0' && !_allowEofClose)
                         throw Err($"unexpected EOF, expected '{closing}'");
                     break;
                 }
@@ -92,19 +103,37 @@ public sealed class GasDocument
                     // (`[physics]\n gib_gore_good = true; \n {...}`). The retail game loads
                     // these, so mimic that tolerance: skip any content up to the next '{',
                     // bailing if we'd swallow a sibling '[' or the parent's '}'.
+                    var contentStart = _pos;
+                    var contentLine = _line;
                     while (_pos < _src.Length && _src[_pos] != '{' && _src[_pos] != '[' && _src[_pos] != '}')
                     {
                         if (_src[_pos] == '\n') _line++;
                         _pos++;
                     }
-                    if (_pos >= _src.Length || _src[_pos] != '{')
-                        throw Err($"expected '{{' to open block [{header}] (opened at line {headerLine}, saw '{PeekChar()}')");
-                    _pos++;
+                    var implicitBrace = false;
+                    if (_pos < _src.Length && _src[_pos] == '}')
+                    {
+                        // DS2's set_definitions.gas drops the '{' after a [*] header but keeps
+                        // its attributes and closing '}'; parse them as the block body.
+                        implicitBrace = _src[contentStart.._pos].Contains('=');
+                    }
+                    if (implicitBrace)
+                    {
+                        _pos = contentStart;
+                        _line = contentLine;
+                    }
+                    else
+                    {
+                        if (_pos >= _src.Length || _src[_pos] != '{')
+                            throw Err($"expected '{{' to open block [{header}] (opened at line {headerLine}, saw '{PeekChar()}')");
+                        _pos++;
+                    }
                     if (++_depth > MaxBlockDepth)
                         throw Err($"GAS nesting exceeds {MaxBlockDepth} (header [{header}] at line {headerLine})");
                     var body = ParseContents('}');
                     _depth--;
-                    Expect('}', "to close block");
+                    if (_pos < _src.Length)
+                        Expect('}', "to close block");
                     children.Add(new GasNode(header, body.Children, body.Attributes));
                     continue;
                 }

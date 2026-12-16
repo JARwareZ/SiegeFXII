@@ -1,0 +1,64 @@
+using SiegeFX.Core.Assets;
+
+namespace SiegeFX.Tests;
+
+public class GasDs2Tests
+{
+    [Fact]
+    public void ParsesBlockWhoseOpeningBraceIsMissing()
+    {
+        // set_definitions.gas drops the `{` after one `[*]` header but keeps its attributes.
+        var doc = GasDocument.Parse("""
+            [set]
+            {
+                [*]
+                {
+                    value = 1;
+                }
+                [*]
+
+                    value = 2;
+                }
+                [*]
+                {
+                    value = 3;
+                }
+            }
+            """);
+
+        var set = Assert.Single(doc.Roots);
+        Assert.Equal(3, set.Children.Count);
+        Assert.All(set.Children, c => Assert.Equal("*", c.Header));
+        Assert.Equal(["1", "2", "3"],
+            set.Children.Select(c => Assert.Single(c.Attributes).Value));
+    }
+
+    [Fact]
+    public void MissingFinalClosingBraceClosesBlockAtEof()
+    {
+        // frontend_lights.gas, emotes.gas, door_triggered.gas and mp_background_01.gas
+        // end with an unclosed block; the retail engine treats EOF as the close.
+        var doc = GasDocument.Parse("""
+            [root]
+            {
+                x = 1;
+                [child]
+                {
+                    y = 2;
+                }
+            """);
+
+        var root = Assert.Single(doc.Roots);
+        Assert.Equal("1", Assert.Single(root.Attributes).Value);
+        var child = Assert.Single(root.Children);
+        Assert.Equal("child", child.Header);
+        Assert.Equal("2", Assert.Single(child.Attributes).Value);
+    }
+
+    [Fact]
+    public void DifferentSiblingHeaderStillFailsWithoutOpeningBrace()
+    {
+        Assert.Throws<InvalidDataException>(() =>
+            GasDocument.Parse("[a]\n[b]\n{ x = 1; }"));
+    }
+}
