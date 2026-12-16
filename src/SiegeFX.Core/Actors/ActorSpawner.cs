@@ -189,13 +189,21 @@ public sealed class ActorSpawner
             mesh = armoredMesh;
         }
 
-        // chore_default is every actor's idle. Its {prefix, stance list, suffix} triple
+        // chore_default is the usual actor idle. Its {prefix, stance list, suffix} triple
         // composes one PRS clip; the skrit lives alongside under `skrit = NAME`.
+        // DS2 ambient/townsperson templates often omit chore_default and put their idle
+        // in the section named by body.initial_chore (usually chore_fidget).
         var chorePrefix = _store.GetAttribute(template, "body", "chore_dictionary", "chore_prefix");
         var dictionary = _store.GetSection(template, "body", "chore_dictionary");
+        var initialChore = (_store.GetAttribute(template, "body", "initial_chore")
+            ?? _store.GetAttribute(template, "mind", "initial_chore"))?.Trim();
         var defaultSection = dictionary is null
             ? null
             : TemplateStore.FindChild(dictionary, "chore_default");
+        if (defaultSection is null && dictionary is not null
+            && !string.IsNullOrEmpty(initialChore)
+            && !initialChore!.Equals("chore_none", StringComparison.OrdinalIgnoreCase))
+            defaultSection = TemplateStore.FindChild(dictionary, initialChore!);
         if (chorePrefix is null || defaultSection is null)
         {
             Diagnostics.Add($"{inst}: chore_default section missing");
@@ -223,6 +231,7 @@ public sealed class ActorSpawner
         var clipIndexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int walkIdx = -1;
 
+        var defaultName = defaultSection.Header;
         var defaultClip = TryLoadChoreClip(chorePrefix!, defaultSection, inst, preferredStance);
         if (defaultClip is not null)
         {
@@ -233,6 +242,9 @@ public sealed class ActorSpawner
             // or chore_die into slot 0 where the renderer would loop it as the idle.
             clipList.Add(defaultClip);
             clipIndexByName["chore_default"] = 0;
+            if (!string.IsNullOrEmpty(defaultName)
+                && !defaultName.Equals("chore_default", StringComparison.OrdinalIgnoreCase))
+                clipIndexByName[defaultName] = 0;
 
             // Iterate every chore_* section the template authors. The dictionary's other
             // children (chore_prefix is a flat attribute, not a child) are all chore sections.
@@ -242,6 +254,8 @@ public sealed class ActorSpawner
                 if (name is null) continue;
                 if (!name.StartsWith("chore_", StringComparison.OrdinalIgnoreCase)) continue;
                 if (name.Equals("chore_default", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.IsNullOrEmpty(defaultName)
+                    && name.Equals(defaultName, StringComparison.OrdinalIgnoreCase)) continue;
 
                 var sectionClip = TryLoadChoreClip(chorePrefix!, section, inst, preferredStance);
                 if (sectionClip is null) continue;
@@ -634,7 +648,6 @@ public sealed class ActorSpawner
         {
             var clip = PrsAnimation.Load(bytes);
             _clipCache[filename] = clip;
-            Diagnostics.Add($"loaded clip: {filename} (chore_misc full name)");
             return clip;
         }
         catch (Exception ex)
@@ -672,7 +685,6 @@ public sealed class ActorSpawner
             {
                 var clip = PrsAnimation.Load(bytes);
                 _clipCache[filename] = clip;
-                Diagnostics.Add($"loaded clip: {filename} (stance {s})");
                 return clip;
             }
             catch (Exception ex)
