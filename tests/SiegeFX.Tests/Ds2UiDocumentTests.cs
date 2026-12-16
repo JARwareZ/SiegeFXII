@@ -68,6 +68,7 @@ public class Ds2UiDocumentTests
         Assert.Equal(141, bg.Rect.X0);
         Assert.Equal(653, bg.Rect.X1);
         Assert.Equal("b_gui_fe_mn_main-bk", bg.Texture);
+        Assert.Null(bg.Uv);
 
         var button = doc.Widgets.Single(w => w.Name == "button_single_player");
         Assert.Equal(Ds2UiWidgetKind.Button, button.Kind);

@@ -35,7 +35,7 @@ public sealed class Ds2UiDocument
             ? n : fallback;
 
         var group = Str("group") ?? inheritedGroup;
-        var rect = ParseRect(Str("rect"));
+        var rect = ParseRect(Str("rect")) ?? new Ds2UiRect(0, 0, 0, 0);
         var messages = node.Children.FirstOrDefault(c => c.Header.StartsWith("messages",
             StringComparison.OrdinalIgnoreCase));
         string? Message(string key)
@@ -130,14 +130,14 @@ public sealed class Ds2UiDocument
         }
         return (kind, name);
     }
-    static Ds2UiRect ParseRect(string? value)
+    static Ds2UiRect? ParseRect(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value)) return new(0, 0, 0, 0);
+        if (string.IsNullOrWhiteSpace(value)) return null;
         var parts = value.Split(',');
-        if (parts.Length < 4) return new(0, 0, 0, 0);
+        if (parts.Length < 4) return null;
         static float F(string s) => float.TryParse(s.Trim(), NumberStyles.Float,
             CultureInfo.InvariantCulture, out var v) ? v : 0f;
-        return new(F(parts[0]), F(parts[1]), F(parts[2]), F(parts[3]));
+        return new Ds2UiRect(F(parts[0]), F(parts[1]), F(parts[2]), F(parts[3]));
     }
     static string? Unquote(string? value)
     {
