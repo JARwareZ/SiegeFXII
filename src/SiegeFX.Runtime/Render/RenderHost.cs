@@ -39276,6 +39276,11 @@ void main()
         {
             var t = m.AmbientTrack?.Trim();
             if (string.IsNullOrEmpty(t)) continue;
+            // DS2 authors some ambient_track values as music tracks (s_mu_*),
+            // which are MP3s played by the music path, not RIFF ambient beds.
+            if (t.StartsWith("s_mu_", StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith("s_m_", StringComparison.OrdinalIgnoreCase))
+                continue;
             if (seen.Add(t)) yield return t;
         }
     }

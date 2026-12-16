@@ -46,8 +46,6 @@ internal sealed class SoundTankSet : IDisposable
         ["s_e_swing_03.wav"] = "/sound/material/s_ma_swing_st.wav",
         ["s_e_swing_04.wav"] = "/sound/material/s_ma_swing_bow.wav",
         ["s_en_amb_wind_lpb.wav"] = "/sound/environmental/ambient/s_en_amb_wind_lp.wav",
-        ["s_mu_darkforest_03.wav"] = "/sound/music/s_mu_forest_03.mp3",
-        ["s_mu_lavacaverns_01.wav"] = "/sound/music/s_mu_lavacaverns_02.mp3",
     };
 
     public IReadOnlyList<TankReader> Readers => _readers;
