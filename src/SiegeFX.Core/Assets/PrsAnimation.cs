@@ -63,21 +63,24 @@ public sealed class PrsAnimation
         if (r.ReadU32() != TagAnim)
             throw new InvalidDataException("prs: missing ANIM tag");
         var animVersion = r.ReadU32();
-        // Three known PRS versions ship in DS1: v3 (1724 / 1791 = 95.5%, the layout
-        // PRSImport.ms documents), and the older legacy pair v0x0202 (62) + v0x0302 (45)
-        // emitted by an earlier siege_max revision. The ANIM header, NOTE, TRCR, AEND
-        // and INFO chunks are identical across all three. The keylist chunks differ:
-        //   * v3 RKEY/KLST split keys into a rotation list (time + quat = 20 bytes)
-        //     followed by a position list (time + vec3 = 16 bytes), with both counts
-        //     in the chunk header (nrk, npk).
+        // Known PRS versions ship across the Dungeon Siege games: v3 (DS1, the
+        // layout PRSImport.ms documents), the older legacy pair v0x0202 + v0x0302
+        // emitted by an earlier siege_max revision, and DS2's v4 + v5. The ANIM
+        // header, NOTE, TRCR, AEND and INFO chunks are identical across all five.
+        // The keylist chunks differ only for the legacy pair:
+        //   * v3 / v4 / v5 RKEY/KLST split keys into a rotation list (time + quat
+        //     = 20 bytes) followed by a position list (time + vec3 = 16 bytes),
+        //     with both counts in the chunk header (nrk, npk). DS2 v4/v5 KLST
+        //     chunks carry chunk version 4/5 but keep this exact layout (verified
+        //     across DS2 Objects.ds2res: 33 v4 + 2,526 v5 clips; quats unit).
         //   * v0x0202 / v0x0302 RKEY/KLST collapse the lists into a single combined
         //     stream of 32-byte (time, quat[xyzw], vec3) bundles, with only nrk in
         //     the header (no npk field).
         // The runtime AnimationRuntime path consumes RotKey/PosKey arrays, so the
         // legacy branch fans the combined stream back into matching parallel lists.
         bool legacyKeys = animVersion is 0x202u or 0x302u;
-        if (animVersion != 3 && !legacyKeys)
-            throw new NotSupportedException($"prs: anim version 0x{animVersion:X} not supported (only v3, v0x202, v0x302)");
+        if (animVersion is not (3 or 4 or 5) && !legacyKeys)
+            throw new NotSupportedException($"prs: anim version 0x{animVersion:X} not supported (only v3, v0x202, v0x302, v4, v5)");
         var sizeTextField = r.ReadU32();
         var numBones = (int)r.ReadU32();
         var animLength = r.ReadF32();
@@ -130,7 +133,10 @@ public sealed class PrsAnimation
                 {
                     r.ReadU32();
                     var infoCount = (int)r.ReadU32();
-                    for (var i = 0; i < infoCount; i++) infoStrings.Add(ReadCString(r));
+                    // DS2 v4/v5 INFO strings are not guaranteed to carry a trailing NUL
+                    // before EOF (the last string runs to the end of the file).
+                    var allowEofTerminator = animVersion is 4u or 5u;
+                    for (var i = 0; i < infoCount; i++) infoStrings.Add(ReadCString(r, allowEofTerminator));
                 }
                 break;
             }
@@ -250,15 +256,20 @@ public sealed class PrsAnimation
         return new KeyList(rot, pos);
     }
 
-    private static string ReadCString(Reader r)
+    private static string ReadCString(Reader r, bool allowEofTerminator = false)
     {
         // INFO strings are null-terminated ASCII packed back-to-back (no length prefix,
         // no alignment padding). Matches PRSImport.ms's ReadString, which loops ReadByte
-        // until a 0x00 terminator.
+        // until a 0x00 terminator. DS2 v4/v5 may omit the final terminator, so those
+        // versions treat EOF as the end of the last string.
         var start = r.Position;
         while (r.Position < r.Length && r.Data[r.Position] != 0) r.Position++;
         if (r.Position >= r.Length)
+        {
+            if (allowEofTerminator)
+                return System.Text.Encoding.ASCII.GetString(r.Data, start, r.Position - start);
             throw new InvalidDataException("prs: INFO string ran past EOF without terminator");
+        }
         var s = System.Text.Encoding.ASCII.GetString(r.Data, start, r.Position - start);
         r.Position++; // skip the null
         return s;
