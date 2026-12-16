@@ -43,6 +43,15 @@ public sealed partial class RenderHost : IDisposable
     private readonly bool _bootMode;
     private readonly string? _ds1ResourcesDir;
     private readonly bool _noVideo;
+    // DS2 frontend scene — parsed from DS2 Logic.ds2res main_menu.gas and
+    // drawn with DS2 textures/fonts before the entry region loads.
+    private readonly bool _ds2MenuMode;
+    private readonly string? _ds2ResourcesDir;
+    private Hud.Ds2MenuScene? _ds2Menu;
+    private bool _ds2MenuActive;
+    private TankFile? _ds2MenuLogicTank;
+    private TankFile? _ds2MenuObjectsTank;
+    private TankFile? _ds2MenuLanguageTank;
 
     // Phase 10e — play-region mode. Populated by LoadPlayActors from a spawned ActorSpawner;
     // OnUpdate ticks the runtime + drains the bus each 20 Hz step, OnRender issues a skinned
@@ -11210,7 +11219,9 @@ void main()
         // main menu state (DS1's `nointro=true`).
         bool bootMode = false,
         string? ds1ResourcesDir = null,
-        bool noVideo = false)
+        bool noVideo = false,
+        bool ds2MenuMode = false,
+        string? ds2ResourcesDir = null)
     {
         _meshPath = meshPath;
         _texturePath = texturePath;
@@ -11231,6 +11242,8 @@ void main()
         _bootMode = bootMode;
         _ds1ResourcesDir = ds1ResourcesDir;
         _noVideo = noVideo;
+        _ds2MenuMode = ds2MenuMode;
+        _ds2ResourcesDir = ds2ResourcesDir;
         // SC-MAINMENU-LOADGAME — a Load Game relaunch (LaunchRegionForLoad) sets
         // these so this fresh process boots into the save's region, applies the
         // save once the player is live (OnUpdate's boot-load hook), and shows the
@@ -11499,6 +11512,11 @@ void main()
             };
             kb.KeyDown += (_, key, _) =>
             {
+                if (_ds2MenuActive)
+                {
+                    _ds2Menu?.Controller.OnKey(key);
+                    return;
+                }
                 // Backspace is not a printable char, so KeyChar gets the
                 // platform-specific ASCII 0x08 on Windows but not on all
                 // backends — route it through KeyDown explicitly so creator
@@ -12359,6 +12377,16 @@ void main()
         {
             mouse.MouseDown += (m, btn) =>
             {
+                if (_ds2MenuActive)
+                {
+                    if (btn == MouseButton.Left && _ds2Menu is not null)
+                    {
+                        var fb = _window.FramebufferSize;
+                        var mp = MousePx(m);
+                        _ds2Menu.Controller.OnMouseDown(mp.X, mp.Y, fb.X, fb.Y);
+                    }
+                    return;
+                }
                 // Phase 21d-2a-viii-b — character creator owns the screen until
                 // Begin/Cancel; LMB lands on its buttons and never falls through
                 // to click-to-move. RMB swallowed too so a stray right-click
@@ -13508,6 +13536,16 @@ void main()
             };
             mouse.MouseUp += (m, btn) =>
             {
+                if (_ds2MenuActive)
+                {
+                    if (btn == MouseButton.Left && _ds2Menu is not null)
+                    {
+                        var fb = _window.FramebufferSize;
+                        var mp = MousePx(m);
+                        _ds2Menu.Controller.OnMouseUp(mp.X, mp.Y, fb.X, fb.Y);
+                    }
+                    return;
+                }
                 // SC-HUD-DRAG — releasing the button locks the dragged HUD
                 // piece where it sits (with magnetic edge/home snapping) and
                 // persists the spot immediately.
@@ -14012,6 +14050,15 @@ void main()
                 // is RMB-camera-specific and gets nulled on RMB release; a
                 // separate _currentMousePos stays valid for the whole session.
                 _currentMousePos = new Vector2(pos.X, pos.Y);
+                if (_ds2MenuActive)
+                {
+                    if (_ds2Menu is not null)
+                    {
+                        var fb = _window.FramebufferSize;
+                        _ds2Menu.Controller.UpdateMouse(pos.X, pos.Y, fb.X, fb.Y);
+                    }
+                    return;
+                }
                 // SC-HUD-DRAG — an active drag owns the cursor; the piece
                 // follows and nothing below gets hover churn.
                 if (_hudDrag != HudDragPiece.None)
@@ -14220,6 +14267,7 @@ void main()
             // so wheel events feel right inside the inventory/spellbook/vendor.
             mouse.Scroll += (_, wheel) =>
             {
+                if (_ds2MenuActive) return;
                 // SC-DEVMODE — wheel scrolls the teleport list while the
                 // cursor is over the dev console.
                 if (_devConsoleOpen && DevConsoleContains(
@@ -14360,7 +14408,7 @@ void main()
             }
         }
 
-        if (_regionMapTankPath is not null && _regionTerrainTankPath is not null && _regionPath is not null)
+        if (!_ds2MenuMode && _regionMapTankPath is not null && _regionTerrainTankPath is not null && _regionPath is not null)
         {
             DiagTime("region", () => LoadRegion(_regionMapTankPath, _regionTerrainTankPath, _regionPath));
             // Phase 21a-1/2/3 — pre-load every door-graph neighbor's terrain
@@ -14372,13 +14420,15 @@ void main()
             DiagTime("neighbor preload", () => PreloadAroundRegion(_regionPath));
         }
 
-        if (_worldMapTankPath is not null && _worldTerrainTankPath is not null)
+        if (!_ds2MenuMode && _worldMapTankPath is not null && _worldTerrainTankPath is not null)
             DiagTime("world", () => LoadWorld(_worldMapTankPath, _worldTerrainTankPath, _worldRootHint));
 
-        if (_regionMapTankPath is not null && _playLogicTankPath is not null
+        if (!_ds2MenuMode && _regionMapTankPath is not null && _playLogicTankPath is not null
             && _playObjectsTankPath is not null && _regionPath is not null)
             DiagTime("play actors", () => LoadPlayActors(_regionMapTankPath, _playLogicTankPath, _playObjectsTankPath, _regionPath));
 
+        if (_ds2MenuMode && _ds2ResourcesDir is not null)
+            DiagTime("ds2 menu", () => LoadDs2Menu(_ds2ResourcesDir));
         // Phase 24-MAINMENU step 1+2 — no-args boot path. Opens the DS1 tanks
         // resolved by Program.cs, builds the frontend asset resolver, and
         // kicks off the splash sequence (or jumps straight to main menu when
@@ -14614,6 +14664,86 @@ void main()
     /// <para>Doesn't load a region or actor list — those only spawn after New
     /// Game / Continue / Load Game commits the player to gameplay (Phase 24
     /// step 5+).</para></summary>
+    /// <summary>DS2 no-arg boot: open DS2 tanks and show the GAS-driven main
+    /// menu instead of dropping straight into the tutorial region.</summary>
+    private void LoadDs2Menu(string ds2ResourcesDir)
+    {
+        if (_gl is null) return;
+        var logicPath = Path.Combine(ds2ResourcesDir, "Logic.ds2res");
+        var objectsPath = Path.Combine(ds2ResourcesDir, "Objects.ds2res");
+        var languagePath = Path.Combine(ds2ResourcesDir, "Language.ds2res");
+        try
+        {
+            _ds2MenuLogicTank = TankFile.Open(logicPath);
+            _ds2MenuObjectsTank = TankFile.Open(objectsPath);
+            if (File.Exists(languagePath)) _ds2MenuLanguageTank = TankFile.Open(languagePath);
+            var resolver = new SiegeFX.Core.Assets.AssetResolver();
+            resolver.Add(new TankReader(_ds2MenuObjectsTank), "Objects.ds2res");
+            if (_ds2MenuLanguageTank is not null)
+                resolver.Add(new TankReader(_ds2MenuLanguageTank), "Language.ds2res");
+            resolver.Add(new TankReader(_ds2MenuLogicTank), "Logic.ds2res");
+            if (!resolver.TryLoadByBasename("main_menu.gas", out var gasBytes))
+                throw new FileNotFoundException("[ds2] menu: main_menu.gas not found in Logic.ds2res");
+            _ds2Menu = new Hud.Ds2MenuScene(_gl, resolver, gasBytes);
+            if (_textRenderer is not null) _ds2Menu.PrepareText(_textRenderer);
+            _ds2MenuActive = true;
+            Console.WriteLine($"[ds2] menu: parsed main_menu.gas: {_ds2Menu.WidgetCount} widgets, {_ds2Menu.Controller.ActionableCount} actionable buttons");
+            Console.WriteLine($"[ds2] menu: scene active — {_ds2Menu.TextureCount} DS2 textures, {_ds2Menu.FontCount} DS2 fonts; background=b_gui_fe_mn_back02, panel=b_gui_fe_mn_main-bk, logo=b_gui_fe_mn_logo");
+            Console.WriteLine($"[ds2] menu: Single Player launches entry region {_regionPath}; SIEGEFX_DS2_SKIP_MENU=1 bypasses the menu");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[ds2] menu: failed to load DS2 main menu scene: {ex.Message}");
+            Console.WriteLine("[ds2] menu: falling back to direct entry region launch");
+            DisposeDs2MenuResources();
+            LaunchDs2EntryRegion();
+        }
+    }
+    private void TickDs2Menu(float dt)
+    {
+        if (_ds2Menu is null) { _ds2MenuActive = false; return; }
+        var sz = _window.FramebufferSize;
+        if (_input is not null && _input.Mice.Count > 0 && sz.X > 0 && sz.Y > 0)
+        {
+            var mp = MousePx(_input.Mice[0]);
+            _currentMousePos = mp;
+            _ds2Menu.Controller.UpdateMouse(mp.X, mp.Y, sz.X, sz.Y);
+        }
+        _ds2Menu.Controller.Tick(dt);
+        switch (_ds2Menu.Controller.ConsumeAction())
+        {
+            case Hud.Ds2MenuAction.SinglePlayer:
+                DisposeDs2MenuResources();
+                LaunchDs2EntryRegion();
+                break;
+            case Hud.Ds2MenuAction.Exit:
+                _window.Close();
+                break;
+        }
+    }
+    private void LaunchDs2EntryRegion()
+    {
+        if (_regionMapTankPath is null || _regionTerrainTankPath is null || _regionPath is null
+            || _playLogicTankPath is null || _playObjectsTankPath is null)
+        {
+            Console.Error.WriteLine("[ds2] menu: entry region paths missing; cannot launch");
+            return;
+        }
+        Console.WriteLine($"[ds2] menu: loading entry region {_regionPath}");
+        DiagTime("region", () => LoadRegion(_regionMapTankPath, _regionTerrainTankPath, _regionPath));
+        DiagTime("neighbor preload", () => PreloadAroundRegion(_regionPath));
+        DiagTime("play actors", () => LoadPlayActors(_regionMapTankPath, _playLogicTankPath, _playObjectsTankPath, _regionPath));
+    }
+    private void DisposeDs2MenuResources()
+    {
+        _ds2MenuActive = false;
+        _ds2Menu?.Dispose();
+        _ds2Menu = null;
+        _ds2MenuLogicTank?.Dispose(); _ds2MenuLogicTank = null;
+        _ds2MenuObjectsTank?.Dispose(); _ds2MenuObjectsTank = null;
+        _ds2MenuLanguageTank?.Dispose(); _ds2MenuLanguageTank = null;
+    }
+
     private void LoadBootMode(string ds1Resources, bool noVideo)
     {
         if (_gl is null) return;
@@ -25925,6 +26055,7 @@ void main()
             try { _window.SetWindowIcon(_windowIcons); } catch { /* cosmetic */ }
         }
 
+        if (_ds2MenuActive) { TickDs2Menu((float)dt); return; }
         if (_input is null) return;
         _updateFrame++;
         // DS1's per-character elapsed play clock (shown in the Load window and
@@ -41742,6 +41873,13 @@ void main()
 
         var size = _window.FramebufferSize;
 
+        if (_ds2MenuActive)
+        {
+            if (_ds2Menu is not null && _barRenderer is not null && _textRenderer is not null
+                && _iconRenderer is not null)
+                _ds2Menu.Draw(_barRenderer, _textRenderer, _iconRenderer, size.X, size.Y, (float)dt);
+            return;
+        }
         // Phase 24-MAINMENU step 1+2 — boot mode renders the splash → main
         // menu sequence in the absence of a loaded region. Runs early so
         // the gameplay-render block below (which checks for null tanks /
@@ -44984,6 +45122,7 @@ void main()
         // post-context and would crash on DeleteTexture/DeleteBuffer.
         if (_glDisposed) return;
         _glDisposed = true;
+        DisposeDs2MenuResources();
 
         // A multiplayer game: this player's character and the host's world
         // save themselves, the host tells everyone the game is over, then
@@ -46755,6 +46894,9 @@ void main()
         _playLogicTank?.Dispose();
         _playObjectsTank?.Dispose();
         _playTerrainTank?.Dispose();
+        _ds2MenuLogicTank?.Dispose();
+        _ds2MenuObjectsTank?.Dispose();
+        _ds2MenuLanguageTank?.Dispose();
         _window.Dispose();
     }
 }
