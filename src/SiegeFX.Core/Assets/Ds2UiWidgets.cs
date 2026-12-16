@@ -27,6 +27,122 @@ public readonly record struct Ds2UiTransform(float Scale, float OffsetX, float O
         ((px - OffsetX) / Scale, (py - OffsetY) / Scale);
 }
 
+/// <summary>
+/// Anchor-aware layout for an 800x600 authored DS2 interface. The authored
+/// space is uniformly scaled to fit the viewport; unanchored widgets sit at
+/// the top-left (HUD) or inside the centered 800x600 letterbox (menu), while
+/// GAS anchors pin widgets to the right/bottom edges, horizontally center
+/// them, or stretch their width across the viewport.
+/// </summary>
+public readonly record struct Ds2UiLayout(
+    float Scale, int ViewportW, int ViewportH, float OffsetX, float OffsetY,
+    bool CenterUnanchored)
+{
+    public const float AuthoredWidth = 800f;
+    public const float AuthoredHeight = 600f;
+
+    public static Ds2UiLayout ForHud(int viewportW, int viewportH)
+        => Create(viewportW, viewportH, centerUnanchored: false);
+
+    public static Ds2UiLayout ForMenu(int viewportW, int viewportH)
+        => Create(viewportW, viewportH, centerUnanchored: true);
+
+    static Ds2UiLayout Create(int viewportW, int viewportH, bool centerUnanchored)
+    {
+        float scale = MathF.Min(viewportW / AuthoredWidth, viewportH / AuthoredHeight);
+        float ox = centerUnanchored ? (viewportW - AuthoredWidth * scale) * 0.5f : 0f;
+        float oy = centerUnanchored ? (viewportH - AuthoredHeight * scale) * 0.5f : 0f;
+        return new(scale, viewportW, viewportH, ox, oy, centerUnanchored);
+    }
+
+    public Ds2UiRect Map(Ds2UiWidget w) => Map(w.Rect, w.IsRightAnchor, w.RightAnchor,
+        w.IsBottomAnchor, w.BottomAnchor, w.CenterX, w.StretchX);
+
+    public Ds2UiRect Map(Ds2UiRect r) => Map(r, false, 0, false, 0, false, false);
+
+    public Ds2UiRect Map(Ds2UiRect r, bool isRightAnchor, int rightAnchor,
+        bool isBottomAnchor, int bottomAnchor, bool centerX, bool stretchX)
+    {
+        float s = Scale;
+        float w = r.Width * s;
+        float h = r.Height * s;
+        float x0, x1;
+        if (stretchX)
+        {
+            // Keep the authored left/right margins scaled and stretch only
+            // the middle (window_status_bar uses this to span the viewport).
+            float left = r.X0 * s;
+            float right = ViewportW - (AuthoredWidth - r.X1) * s;
+            if (right < left) right = left + w;
+            if (centerX)
+            {
+                float width = right - left;
+                x0 = (ViewportW - width) * 0.5f;
+                x1 = x0 + width;
+            }
+            else
+            {
+                x0 = left;
+                x1 = right;
+            }
+        }
+        else if (isRightAnchor)
+        {
+            x0 = ViewportW - rightAnchor * s;
+            x1 = x0 + w;
+        }
+        else if (centerX)
+        {
+            x0 = (ViewportW - w) * 0.5f;
+            x1 = x0 + w;
+        }
+        else if (CenterUnanchored)
+        {
+            x0 = OffsetX + r.X0 * s;
+            x1 = OffsetX + r.X1 * s;
+        }
+        else
+        {
+            x0 = r.X0 * s;
+            x1 = x0 + w;
+        }
+
+        float y0, y1;
+        if (isBottomAnchor)
+        {
+            y0 = ViewportH - bottomAnchor * s;
+            y1 = y0 + h;
+        }
+        else if (CenterUnanchored)
+        {
+            y0 = OffsetY + r.Y0 * s;
+            y1 = OffsetY + r.Y1 * s;
+        }
+        else
+        {
+            y0 = r.Y0 * s;
+            y1 = y0 + h;
+        }
+        return new Ds2UiRect(x0, y0, x1, y1);
+    }
+
+    /// <summary>GAS UV for a widget, widening the horizontal span of a tiled
+    /// stretched widget so its texel density tracks the stretched width.</summary>
+    public Ds2UiRect MapUv(Ds2UiWidget w, Ds2UiRect gasUv)
+    {
+        if (!w.StretchX || !w.TileUv || w.Rect.Width <= 0f) return gasUv;
+        float authored = w.Rect.Width * Scale;
+        if (authored <= 1e-4f) return gasUv;
+        float width = Map(w).Width;
+        if (width <= 0f) return gasUv;
+        float factor = width / authored;
+        return new(gasUv.X0, gasUv.Y0,
+            gasUv.X0 + (gasUv.X1 - gasUv.X0) * factor, gasUv.Y1);
+    }
+
+    public bool Contains(Ds2UiWidget w, float px, float py) => Map(w).Contains(px, py);
+}
+
 public enum Ds2UiWidgetKind
 {
     Button, Text, Window, TextBox, ObjectView, StatusBar, Itemslot,
@@ -59,9 +175,14 @@ public sealed class Ds2UiWidget
     public string? CheckedDownTexture { get; init; }
     public bool Visible { get; init; } = true;
     public string? ParentName { get; init; }
+    public bool IsRightAnchor { get; init; }
     public int RightAnchor { get; init; }
+    public bool IsBottomAnchor { get; init; }
     public int BottomAnchor { get; init; }
+    public bool CenterX { get; init; }
     public bool StretchX { get; init; }
+    public int MaxWidth { get; init; }
+    public int MaxHeight { get; init; }
     public float Alpha { get; init; } = 1f;
     public string? DynamicEdge { get; init; }
     public string? Layer { get; init; }
