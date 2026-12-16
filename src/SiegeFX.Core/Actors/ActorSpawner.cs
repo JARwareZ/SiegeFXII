@@ -28,6 +28,7 @@ public sealed class ActorSpawner
     readonly Dictionary<string, AspMesh?> _meshCache = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, PrsAnimation?> _clipCache = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, SkritProgram?> _skritCache = new(StringComparer.OrdinalIgnoreCase);
+    SkritProgram? _noopSkrit;
 
     public SkritRuntime Runtime => _runtime;
     public WorldMessageBus MessageBus => _bus;
@@ -192,7 +193,8 @@ public sealed class ActorSpawner
         // chore_default is the usual actor idle. Its {prefix, stance list, suffix} triple
         // composes one PRS clip; the skrit lives alongside under `skrit = NAME`.
         // DS2 ambient/townsperson templates often omit chore_default and put their idle
-        // in the section named by body.initial_chore (usually chore_fidget).
+        // in the section named by body.initial_chore (usually chore_fidget). Static
+        // talking props carry no chore at all (initial_chore=chore_none or no dictionary).
         var chorePrefix = _store.GetAttribute(template, "body", "chore_dictionary", "chore_prefix");
         var dictionary = _store.GetSection(template, "body", "chore_dictionary");
         var initialChore = (_store.GetAttribute(template, "body", "initial_chore")
@@ -204,17 +206,46 @@ public sealed class ActorSpawner
             && !string.IsNullOrEmpty(initialChore)
             && !initialChore!.Equals("chore_none", StringComparison.OrdinalIgnoreCase))
             defaultSection = TemplateStore.FindChild(dictionary, initialChore!);
-        if (chorePrefix is null || defaultSection is null)
+
+        bool staticActor = false;
+        if (defaultSection is null)
         {
-            Diagnostics.Add($"{inst}: chore_default section missing");
-            return null;
+            bool hasChoreSections = dictionary is not null
+                && dictionary.Children.Any(c => c.Header is not null
+                    && c.Header.StartsWith("chore_", StringComparison.OrdinalIgnoreCase));
+            bool initNone = string.IsNullOrEmpty(initialChore)
+                || initialChore!.Equals("chore_none", StringComparison.OrdinalIgnoreCase);
+            if (!hasChoreSections || initNone)
+            {
+                // Invisible talking markers (DS2's invisible_talker) are editor/NIS-only
+                // fake actors: keep them unspawned so no dummy mesh appears in the world.
+                if (string.Equals(
+                        _store.GetAttribute(template, "aspect", "force_no_render")?.Trim(),
+                        "true", StringComparison.OrdinalIgnoreCase))
+                    return null;
+                staticActor = true;
+            }
+            else
+            {
+                Diagnostics.Add($"{inst}: chore_default section missing");
+                return null;
+            }
         }
 
-        var skritName = TemplateStore.FindAttr(defaultSection, "skrit");
-        if (skritName is null)
+        string? skritName = null;
+        if (!staticActor)
         {
-            Diagnostics.Add($"{inst}: chore_default.skrit missing");
-            return null;
+            if (chorePrefix is null)
+            {
+                Diagnostics.Add($"{inst}: chore_prefix missing");
+                return null;
+            }
+            skritName = TemplateStore.FindAttr(defaultSection!, "skrit");
+            if (skritName is null)
+            {
+                Diagnostics.Add($"{inst}: chore_default.skrit missing");
+                return null;
+            }
         }
 
         // Clip catalogue is best-effort in Phase 10. Not every shipped .prs version parses
@@ -231,8 +262,10 @@ public sealed class ActorSpawner
         var clipIndexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int walkIdx = -1;
 
-        var defaultName = defaultSection.Header;
-        var defaultClip = TryLoadChoreClip(chorePrefix!, defaultSection, inst, preferredStance);
+        var defaultName = defaultSection?.Header;
+        var defaultClip = staticActor
+            ? null
+            : TryLoadChoreClip(chorePrefix!, defaultSection!, inst, preferredStance);
         if (defaultClip is not null)
         {
             // Index 0 is the renderer's idle fallback (CurrentClipIndex returns 0 when the
@@ -294,10 +327,12 @@ public sealed class ActorSpawner
         }
         var clips = clipList.ToArray();
 
-        var program = GetOrCompileSkrit(skritName);
+        var program = staticActor ? GetOrCompileNoopSkrit() : GetOrCompileSkrit(skritName!);
         if (program is null)
         {
-            Diagnostics.Add($"{inst}: skrit '{skritName}' failed to compile");
+            Diagnostics.Add(staticActor
+                ? $"{inst}: no-op skrit unavailable"
+                : $"{inst}: skrit '{skritName}' failed to compile");
             return null;
         }
 
@@ -694,6 +729,26 @@ public sealed class ActorSpawner
             }
         }
         return null;
+    }
+
+    /// <summary>Empty program for fixed-pose static actors (DS2 talking statues,
+    /// note-bearing skeletons, chore_none props): the actor still owns a host/bus
+    /// registration and mesh, but has no animation script to drive.</summary>
+    SkritProgram? GetOrCompileNoopSkrit()
+    {
+        if (_noopSkrit is not null) return _noopSkrit;
+        try
+        {
+            var script = SkritParser.Parse("");
+            var bind = new SkritBinder(script).Bind();
+            _noopSkrit = new SkritCompiler(script, bind).Compile();
+            return _noopSkrit;
+        }
+        catch (Exception ex)
+        {
+            Diagnostics.Add($"no-op skrit compile error: {ex.Message}");
+            return null;
+        }
     }
 
     SkritProgram? GetOrCompileSkrit(string skritName)

@@ -125,4 +125,59 @@ public class ActorSpawnerDs2Tests
         Assert.Single(actor.Clips);
         Assert.Equal(0, actor.GetClipIndex("chore_default"));
     }
+
+    const string StaticGas = """
+        [t:template,n:statue_talking]
+        {
+            [aspect] { model = m_test_mesh; }
+            [body] { initial_chore = chore_none; }
+        }
+        """;
+
+    [Fact]
+    public void ChoreLessStaticTemplateSpawnsWithNoopSkrit()
+    {
+        var (spawner, actors) = Spawn(StaticGas, "statue_talking");
+        Assert.Empty(spawner.Diagnostics);
+        var actor = Assert.Single(actors);
+        Assert.Empty(actor.Clips);
+        Assert.Null(actor.Skrit.CurrentState);
+        Assert.False(actor.Skrit.Dispatch("OnStartChore$"));
+    }
+
+    const string HiddenGas = """
+        [t:template,n:invisible_marker]
+        {
+            [aspect] { model = m_test_mesh; force_no_render = true; }
+            [body] { initial_chore = chore_none; }
+        }
+        """;
+
+    [Fact]
+    public void ForceNoRenderChoreLessTemplateIsSkippedQuietly()
+    {
+        var (spawner, actors) = Spawn(HiddenGas, "invisible_marker");
+        Assert.Empty(spawner.Diagnostics);
+        Assert.Empty(actors);
+    }
+
+    const string BrokenGas = """
+        [t:template,n:broken_actor]
+        {
+            [aspect] { model = m_test_mesh; }
+            [body] { initial_chore = chore_missing;
+                [chore_dictionary] { chore_prefix = a_c_na_002_fs;
+                    [chore_idle] { chore_stances = 0; skrit = select_fidget; [anim_files] { 00 = dsf; } }
+                }
+            }
+        }
+        """;
+
+    [Fact]
+    public void MissingAuthoredInitialChoreStillDiagnoses()
+    {
+        var (spawner, actors) = Spawn(BrokenGas, "broken_actor");
+        Assert.Empty(actors);
+        Assert.Contains(spawner.Diagnostics, d => d.Contains("chore_default section missing"));
+    }
 }
