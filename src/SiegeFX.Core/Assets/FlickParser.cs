@@ -143,14 +143,89 @@ public static partial class FlickParser
 
     private static FlickBlock ParseBlock(State p, int openLine)
     {
-        var depth = 1;
-        while (!p.AtEnd && depth > 0)
+        var stmts = new List<FlickStatement>();
+        while (!p.AtEnd)
         {
-            if (p.Current.IsSymbol("{")) depth++;
-            else if (p.Current.IsSymbol("}")) depth--;
+            var tok = p.Current;
+            if (tok.IsSymbol(";")) { p.Next(); continue; }
+            if (tok.IsSymbol("}")) { p.Next(); return new FlickBlock(stmts); }
+            if (tok.IsSymbol("{"))
+            {
+                p.Next();
+                stmts.Add(new FlickStatement(FlickStatementKind.Block, tok.Line,
+                    body: ParseBlock(p, tok.Line)));
+                continue;
+            }
+            if (tok.IsSymbol("<<"))
+            {
+                p.Next();
+                var label = new System.Text.StringBuilder();
+                while (!p.AtEnd && !p.Current.IsSymbol(">>")) { label.Append(p.Current.Text); p.Next(); }
+                if (!p.MatchSymbol(">>")) p.Diag(tok.Line, "unterminated <<label>>");
+                stmts.Add(new FlickStatement(FlickStatementKind.Label, tok.Line, label.ToString()));
+                continue;
+            }
+            if (tok.Kind == FlickTokenKind.Identifier && p.Peek(1)?.IsSymbol(":") == true)
+            {
+                p.Next(); p.Next();
+                stmts.Add(new FlickStatement(FlickStatementKind.Label, tok.Line, tok.Text));
+                continue;
+            }
+            if (tok.IsSymbol("\\") || tok.IsSymbol("`"))
+            {
+                p.Diag(tok.Line, $"stray punctuation '{tok.Text}'");
+                p.Next();
+                continue;
+            }
+            if (tok.IsWord("branch")) { p.Next(); stmts.Add(ParseBranch(p, tok.Line)); continue; }
+            if (tok.IsWord("else")) { p.Diag(tok.Line, "stray else"); p.Next(); continue; }
+            stmts.Add(ParseCommand(p));
+        }
+        p.Diag(openLine, "unterminated block");
+        return new FlickBlock(stmts);
+    }
+
+    private static FlickStatement ParseBranch(State p, int line)
+    {
+        string? name = null;
+        if (!p.AtEnd && p.Current.Kind == FlickTokenKind.Identifier) { name = p.Current.Text; p.Next(); }
+        else p.Diag(line, "branch is missing a name");
+        FlickBlock? body = null;
+        if (p.MatchSymbol("{")) body = ParseBlock(p, line);
+        else if (!p.MatchSymbol(";")) p.Diag(p.AtEnd ? line : p.Current.Line, "branch expects '{' or ';'");
+        return new FlickStatement(FlickStatementKind.Branch, line, name, body: body);
+    }
+
+    private static FlickStatement ParseCommand(State p)
+    {
+        var start = p.Current;
+        var verb = p.Current.Kind == FlickTokenKind.Identifier ? p.Current.Text : null;
+        if (verb is null) p.Diag(start.Line, $"expected command verb, found '{start.Text}'");
+        p.Next();
+        var operands = new List<FlickToken>();
+        FlickBlock? body = null;
+        var depth = 0;
+        var terminated = false;
+        while (!p.AtEnd)
+        {
+            var t = p.Current;
+            if (t.IsSymbol("(") || t.IsSymbol("[")) depth++;
+            else if (t.IsSymbol(")") || t.IsSymbol("]")) depth = Math.Max(0, depth - 1);
+            if (depth == 0 && t.IsSymbol(";")) { p.Next(); terminated = true; break; }
+            if (depth == 0 && t.IsSymbol("}")) break;
+            if (depth == 0 && t.IsSymbol("{"))
+            {
+                p.Next();
+                body = ParseBlock(p, t.Line);
+                p.MatchSymbol(";");
+                terminated = true;
+                break;
+            }
+            operands.Add(t);
             p.Next();
         }
-        return new FlickBlock(Array.Empty<FlickStatement>());
+        if (!terminated) p.Diag(start.Line, $"command '{verb ?? start.Text}' is missing ';'");
+        return new FlickStatement(FlickStatementKind.Command, start.Line, verb, operands, body);
     }
 
     internal sealed class State
@@ -163,6 +238,18 @@ public static partial class FlickParser
         public FlickToken Current => Tokens[Index];
         public FlickToken? Peek(int offset) => Index + offset < Tokens.Count ? Tokens[Index + offset] : null;
         public void Next() => Index++;
+        public bool MatchWord(string word)
+        {
+            if (AtEnd || !Current.IsWord(word)) return false;
+            Next();
+            return true;
+        }
+        public bool MatchSymbol(string symbol)
+        {
+            if (AtEnd || !Current.IsSymbol(symbol)) return false;
+            Next();
+            return true;
+        }
         public void Diag(int line, string message) => Diagnostics.Add(new FlickDiagnostic(line, message));
     }
 }
