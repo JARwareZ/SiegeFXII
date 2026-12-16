@@ -42,13 +42,20 @@ public sealed class AssetResolver
     /// Returns false and leaves <paramref name="bytes"/> null if not found.</summary>
     public bool TryLoadByBasename(string basename, out byte[] bytes)
     {
-        if (_byBasename.TryGetValue(basename, out var hit))
+        // Dungeon Siege II replaced DS1's .raw textures with .dds at the same
+        // basename. When a caller asks for NAME.raw and only NAME.dds is
+        // indexed, hand back the DDS; RawImage.Load sniffs and decodes it.
+        (TankReader Reader, string Path) hit;
+        bool found = _byBasename.TryGetValue(basename, out hit);
+        if (!found && basename.EndsWith(".raw", StringComparison.OrdinalIgnoreCase))
+            found = _byBasename.TryGetValue(basename[..^4] + ".dds", out hit);
+        if (!found)
         {
-            bytes = hit.Reader.ExtractToMemory(hit.Path);
-            return true;
+            bytes = null!;
+            return false;
         }
-        bytes = null!;
-        return false;
+        bytes = hit.Reader.ExtractToMemory(hit.Path);
+        return true;
     }
 
     /// <summary>Template aspect.model values are bare mesh names. Resolves by appending
