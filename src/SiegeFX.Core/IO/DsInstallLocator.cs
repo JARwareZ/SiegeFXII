@@ -140,7 +140,11 @@ public static class DsInstallLocator
         if (ReadPathFile(Path.Combine(AppContext.BaseDirectory, "ds2path.txt")) is { } beside) yield return beside;
         if (ReadPathFile(UserDs2PathFile) is { } user) yield return user;
 
-        if (OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var p in WindowsDs2Candidates()) yield return p;
+        }
+        else if (OperatingSystem.IsLinux())
         {
             foreach (var p in LinuxDs2Candidates()) yield return p;
         }
@@ -306,6 +310,69 @@ public static class DsInstallLocator
     }
 
     // ---- DS2 candidates ----------------------------------------------------
+
+    [SupportedOSPlatform("windows")]
+    static IEnumerable<string> WindowsDs2Candidates()
+    {
+        var results = new List<string>();
+        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+        {
+            RegistryKey hklm;
+            try { hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view); }
+            catch { continue; }
+            using (hklm)
+            {
+                try
+                {
+                    using var games = hklm.OpenSubKey(@"SOFTWARE\GOG.com\Games");
+                    if (games is not null)
+                    {
+                        foreach (var id in games.GetSubKeyNames())
+                        {
+                            using var g = games.OpenSubKey(id);
+                            var name = g?.GetValue("gameName") as string ?? "";
+                            if (g?.GetValue("path") is string path && !string.IsNullOrEmpty(path) &&
+                                (name.Contains("Dungeon Siege II", StringComparison.OrdinalIgnoreCase) ||
+                                 name.Contains("Dungeon Siege 2", StringComparison.OrdinalIgnoreCase)))
+                                results.Add(path);
+                        }
+                    }
+                }
+                catch { /* ignore this hive/view */ }
+
+                try
+                {
+                    using var ms = hklm.OpenSubKey(@"SOFTWARE\Microsoft\Microsoft Games\Dungeon Siege 2\1.0");
+                    if (ms?.GetValue("EXE Path") is string exe && !string.IsNullOrEmpty(exe))
+                        results.Add(exe);
+                }
+                catch { /* ignore */ }
+            }
+        }
+
+        try
+        {
+            using var hkcu = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+            using var steam = hkcu.OpenSubKey(@"SOFTWARE\Valve\Steam");
+            if (steam?.GetValue("SteamPath") is string steamPath && !string.IsNullOrEmpty(steamPath))
+                results.AddRange(SteamLibraryGames(steamPath));
+        }
+        catch { /* Steam not installed / unreadable */ }
+
+        results.AddRange(new[]
+        {
+            @"D:\GOG Games\Dungeon Siege 2",
+            @"C:\GOG Games\Dungeon Siege 2",
+            @"C:\GOG Games\Dungeon Siege II",
+            @"C:\Program Files (x86)\GOG Galaxy\Games\Dungeon Siege 2",
+            @"C:\Program Files (x86)\Steam\steamapps\common\Dungeon Siege 2",
+            @"C:\Program Files (x86)\Steam\steamapps\common\Dungeon Siege II",
+            @"C:\Program Files\Steam\steamapps\common\Dungeon Siege 2",
+            @"C:\Program Files (x86)\Microsoft Games\Dungeon Siege II",
+            @"C:\Program Files\Microsoft Games\Dungeon Siege II",
+        });
+        return results;
+    }
 
     static IEnumerable<string> LinuxDs2Candidates()
     {
