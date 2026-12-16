@@ -39,11 +39,12 @@ public static partial class FlickParser
         var declarations = new List<FlickDeclaration>();
         var threads = new List<FlickThread>();
         string? entry = null;
+        var closed = false;
         while (!p.AtEnd)
         {
             var tok = p.Current;
             if (tok.IsSymbol(";")) { p.Next(); continue; }
-            if (tok.IsSymbol("}")) { p.Next(); break; }
+            if (tok.IsSymbol("}")) { p.Next(); closed = true; break; }
             if (tok.IsWord("thread") && p.Peek(1)?.Kind == FlickTokenKind.Identifier
                 && p.Peek(2)?.IsSymbol("{") == true) { threads.Add(ParseThread(p)); continue; }
             var decl = ParseDeclaration(p);
@@ -53,7 +54,7 @@ public static partial class FlickParser
                 if (decl.Type == "entry" && decl.Declarators.Count > 0) entry = decl.Declarators[0].Name;
             }
         }
-        if (p.AtEnd) p.Diag(open.Line, "unterminated section");
+        if (!closed) p.Diag(open.Line, "unterminated section");
         return new FlickSection(name.ToString(), open.Line, declarations, threads, entry);
     }
 
@@ -177,12 +178,96 @@ public static partial class FlickParser
                 p.Next();
                 continue;
             }
+            if (tok.IsWord("if")) { p.Next(); stmts.Add(ParseIf(p, tok.Line)); continue; }
             if (tok.IsWord("branch")) { p.Next(); stmts.Add(ParseBranch(p, tok.Line)); continue; }
             if (tok.IsWord("else")) { p.Diag(tok.Line, "stray else"); p.Next(); continue; }
             stmts.Add(ParseCommand(p));
         }
         p.Diag(openLine, "unterminated block");
         return new FlickBlock(stmts);
+    }
+
+    private static FlickStatement ParseIf(State p, int line)
+    {
+        var condition = ParseCondition(p, line);
+        FlickBlock body;
+        if (p.MatchSymbol("{")) body = ParseBlock(p, line);
+        else body = ParseSingleBlock(p, line);
+        FlickBlock? elseBody = null;
+        if (!p.AtEnd && p.Current.IsWord("else"))
+        {
+            var elseLine = p.Current.Line;
+            p.Next();
+            if (p.MatchWord("if"))
+                elseBody = new FlickBlock(new[] { ParseIf(p, elseLine) });
+            else if (p.MatchSymbol("{")) elseBody = ParseBlock(p, elseLine);
+            else elseBody = ParseSingleBlock(p, elseLine);
+        }
+        return new FlickStatement(FlickStatementKind.If, line, operands: condition,
+            body: body, elseBody: elseBody);
+    }
+
+    private static List<FlickToken> ParseCondition(State p, int line)
+    {
+        var cond = new List<FlickToken>();
+        var depth = 0;
+        var justClosed = false;
+        while (!p.AtEnd)
+        {
+            var t = p.Current;
+            if (depth == 0)
+            {
+                if (t.IsSymbol("{")) break;
+                if (t.IsWord("then")) { p.Next(); break; }
+                if (t.IsSymbol("}")) { p.Diag(line, "if condition hit '}' before body"); break; }
+                if (t.Kind == FlickTokenKind.Identifier && p.Peek(1)?.IsSymbol(":") == true) break;
+                var continues = t.IsWord("and") || t.IsWord("or") || t.IsSymbol("&&") ||
+                    t.IsSymbol("||") || t.IsSymbol(")") || t.IsSymbol("==") || t.IsSymbol("!=") ||
+                    t.IsSymbol("<") || t.IsSymbol(">") || t.IsSymbol("<=") || t.IsSymbol(">=") ||
+                    t.IsSymbol("+") || t.IsSymbol("-") || t.IsSymbol("*") || t.IsSymbol("/");
+                if (justClosed && !continues) break;
+            }
+            if (t.IsSymbol("(") || t.IsSymbol("[")) depth++;
+            else if (t.IsSymbol(")") || t.IsSymbol("]")) depth = Math.Max(0, depth - 1);
+            justClosed = depth == 0 && t.IsSymbol(")");
+            cond.Add(t);
+            p.Next();
+        }
+        if (cond.Count == 0) p.Diag(line, "if statement is missing a condition");
+        return cond;
+    }
+
+    private static FlickBlock ParseSingleBlock(State p, int line)
+    {
+        var stmts = new List<FlickStatement>();
+        if (p.AtEnd || p.Current.IsSymbol("}"))
+        {
+            p.Diag(line, "if statement is missing a body");
+            return new FlickBlock(stmts);
+        }
+        var tok = p.Current;
+        if (tok.Kind == FlickTokenKind.Identifier && p.Peek(1)?.IsSymbol(":") == true)
+        {
+            p.Next(); p.Next();
+            stmts.Add(new FlickStatement(FlickStatementKind.Label, tok.Line, tok.Text));
+            stmts.Add(ParseOneStatement(p));
+            return new FlickBlock(stmts);
+        }
+        stmts.Add(ParseOneStatement(p));
+        return new FlickBlock(stmts);
+    }
+
+    private static FlickStatement ParseOneStatement(State p)
+    {
+        var tok = p.Current;
+        if (tok.IsSymbol("{"))
+        {
+            p.Next();
+            return new FlickStatement(FlickStatementKind.Block, tok.Line, body: ParseBlock(p, tok.Line));
+        }
+        if (tok.IsWord("if")) { p.Next(); return ParseIf(p, tok.Line); }
+        if (tok.IsWord("branch")) { p.Next(); return ParseBranch(p, tok.Line); }
+        return ParseCommand(p);
     }
 
     private static FlickStatement ParseBranch(State p, int line)
