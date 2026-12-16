@@ -22,6 +22,7 @@ try
     {
         "tank" => DispatchTank(args[1..]),
         "raw"  => DispatchRaw(args[1..]),
+        "dds"  => DispatchDds(args[1..]),
         "asp"  => DispatchAsp(args[1..]),
         "sno"  => DispatchSno(args[1..]),
         "prs"  => DispatchPrs(args[1..]),
@@ -93,6 +94,9 @@ static void PrintUsage()
     Console.WriteLine("  siegefx raw  info    <file.raw>");
     Console.WriteLine("  siegefx raw  decode  <file.raw> [out.png] [--surface N] [--all]");
     Console.WriteLine("  siegefx raw  fuzz    <tank>");
+    Console.WriteLine("  siegefx dds  info    <file.dds>");
+    Console.WriteLine("  siegefx dds  decode  <file.dds> [out.png]");
+    Console.WriteLine("  siegefx dds  fuzz    <tank>");
     Console.WriteLine("  siegefx asp  info       <file.asp>");
     Console.WriteLine("  siegefx asp  subsets    <file.asp>");
     Console.WriteLine("  siegefx asp  trace-pose <file.asp> [prs-file] [time-frac]");
@@ -199,6 +203,80 @@ static int DispatchRaw(string[] a)
         "fuzz"   => CmdRawFuzz(a[1..]),
         _        => UnknownCommand("raw " + a[0]),
     };
+}
+
+static int DispatchDds(string[] a)
+{
+    if (a.Length == 0) { Console.Error.WriteLine("usage: siegefx dds <info|decode|fuzz> ..."); return 1; }
+    return a[0].ToLowerInvariant() switch
+    {
+        "info"   => CmdDdsInfo(a[1..]),
+        "decode" => CmdDdsDecode(a[1..]),
+        "fuzz"   => CmdDdsFuzz(a[1..]),
+        _        => UnknownCommand("dds " + a[0]),
+    };
+}
+
+static int CmdDdsInfo(string[] a)
+{
+    if (a.Length != 1) { Console.Error.WriteLine("usage: siegefx dds info <file.dds>"); return 1; }
+    var data = File.ReadAllBytes(a[0]);
+    var img = DdsImage.Load(data);
+    Console.WriteLine($"File         : {a[0]}");
+    Console.WriteLine($"Size         : {data.Length:N0} bytes");
+    Console.WriteLine($"Dimensions   : {img.Width} x {img.Height}");
+    Console.WriteLine($"Format       : {img.FourCC} ({img.Format})");
+    Console.WriteLine($"Mips         : {img.MipCount}");
+    return 0;
+}
+
+static int CmdDdsDecode(string[] a)
+{
+    if (a.Length is < 1 or > 2)
+    {
+        Console.Error.WriteLine("usage: siegefx dds decode <file.dds> [out.png]");
+        return 1;
+    }
+    var img = DdsImage.Load(File.ReadAllBytes(a[0]));
+    var dest = a.Length == 2 ? a[1] : Path.ChangeExtension(a[0], ".png");
+    var dir = Path.GetDirectoryName(dest);
+    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+    using (var fs = File.Create(dest))
+        Png.EncodeRgba(fs, img.GetRgba(), img.Width, img.Height);
+    Console.WriteLine($"{img.Width}x{img.Height} {img.FourCC} -> {dest}");
+    return 0;
+}
+
+static int CmdDdsFuzz(string[] a)
+{
+    if (a.Length != 1) { Console.Error.WriteLine("usage: siegefx dds fuzz <tank>"); return 1; }
+    using var tank = TankFile.Open(a[0]);
+    var reader = new TankReader(tank);
+    int files = 0, failures = 0;
+    long bytes = 0;
+    var formats = new Dictionary<DdsFormat, int>();
+    foreach (var path in reader.ListFiles())
+    {
+        if (!path.EndsWith(".dds", StringComparison.OrdinalIgnoreCase)) continue;
+        files++;
+        try
+        {
+            var data = reader.ExtractToMemory(path);
+            bytes += data.Length;
+            var img = DdsImage.Load(data);
+            img.GetRgba();
+            formats[img.Format] = formats.GetValueOrDefault(img.Format) + 1;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IndexOutOfRangeException)
+        {
+            failures++;
+            if (failures <= 20) Console.Error.WriteLine($"[fail] {path}: {ex.Message}");
+        }
+    }
+    Console.WriteLine($"fuzzed {files} .dds file(s), {bytes:N0} bytes; {failures} failure(s)");
+    foreach (var kv in formats.OrderByDescending(k => k.Value))
+        Console.WriteLine($"  {kv.Key}: {kv.Value}");
+    return failures == 0 ? 0 : 1;
 }
 
 static int DispatchAsp(string[] a)
