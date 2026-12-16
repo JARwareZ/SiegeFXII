@@ -25,14 +25,20 @@ public sealed class PrsAnimation
     /// <summary>One entry per bone, indexed by the same order as <see cref="BoneNames"/>.
     /// May be null for bones the animator didn't key; empty key lists are also valid.</summary>
     public IReadOnlyList<KeyList?> BoneKeys { get; }
+    /// <summary>Number of tracers: parsed tracer blocks when TRCR is
+    /// understood (v3 has one tracer with N samples; v5 has one block per
+    /// tracer), otherwise the raw TRCR header count from the resync fallback.</summary>
     public int TracerCount { get; }
+    /// <summary>Parsed TRCR tracer trails. Empty when the TRCR payload was an
+    /// unknown/opaque layout and had to be skipped by resync.</summary>
+    public IReadOnlyList<PrsTracer> Tracers { get; }
     public IReadOnlyList<string> InfoStrings { get; }
 
     private PrsAnimation(
         uint animVersion, int numBones, float animLength, Vector3 rootTravel,
         IReadOnlyList<string> boneNames, IReadOnlyList<NoteEvent> notes,
         KeyList? rootKeys, IReadOnlyList<KeyList?> boneKeys,
-        int tracerCount, IReadOnlyList<string> infoStrings)
+        int tracerCount, IReadOnlyList<PrsTracer> tracers, IReadOnlyList<string> infoStrings)
     {
         AnimVersion = animVersion;
         NumBones = numBones;
@@ -43,6 +49,7 @@ public sealed class PrsAnimation
         RootKeys = rootKeys;
         BoneKeys = boneKeys;
         TracerCount = tracerCount;
+        Tracers = tracers;
         InfoStrings = infoStrings;
     }
 
@@ -218,7 +225,8 @@ public sealed class PrsAnimation
         }
 
         return new PrsAnimation(animVersion, numBones, animLength, rootTravel,
-            boneNames, notes, rootKeys, boneKeys, tracerCount, infoStrings);
+            boneNames, notes, rootKeys, boneKeys, tracerCount,
+            Array.Empty<PrsTracer>(), infoStrings);
     }
 
     private static KeyList ReadKeyList(Reader r)
@@ -323,3 +331,32 @@ public sealed class PrsAnimation
         public Quaternion ReadQuat() => new(ReadF32(), ReadF32(), ReadF32(), ReadF32());
     }
 }
+
+
+/// <summary>One parsed DS2/DS1 TRCR tracer trail: N samples at 240 Hz across
+/// [StartTime, EndTime] (N = round((EndTime - StartTime) * 240) + 1).
+/// Each sample stores a row-major 3x3 orthonormal rotation matrix in the
+/// upper-left of <see cref="PrsTracerSample.Rotation"/> plus a local position.
+/// The TRCR header bytes beyond start/end/count (v5 flags, packed color-ish
+/// words, scalar) are not yet semantically identified and stay unexposed.</summary>
+public sealed class PrsTracer
+{
+    public const float SampleRateHz = 240f;
+    public float StartTime { get; }
+    public float EndTime { get; }
+    public IReadOnlyList<PrsTracerSample> Samples { get; }
+    public int SampleCount => Samples.Count;
+
+    public PrsTracer(float startTime, float endTime, IReadOnlyList<PrsTracerSample> samples)
+    {
+        StartTime = startTime;
+        EndTime = endTime;
+        Samples = samples;
+    }
+
+    public float SampleTime(int index) => StartTime + index / SampleRateHz;
+}
+
+/// <summary>One tracer sample: row-major 3x3 rotation (identity elsewhere in
+/// the 4x4 matrix) and a local-space position vector.</summary>
+public readonly record struct PrsTracerSample(Matrix4x4 Rotation, Vector3 Position);
