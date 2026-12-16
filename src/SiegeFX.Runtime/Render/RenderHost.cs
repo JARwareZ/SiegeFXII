@@ -14897,14 +14897,8 @@ void main()
 
         var world = WorldLayout.Build(entries, ResolveModel, rootHint);
 
-        // .raw index built once; reused for every subset resolution below.
-        var rawIndex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in terrainReader.ListFiles())
-        {
-            if (!p.EndsWith(".raw", StringComparison.OrdinalIgnoreCase)) continue;
-            var bare = Path.GetFileNameWithoutExtension(p);
-            if (!rawIndex.ContainsKey(bare)) rawIndex[bare] = p;
-        }
+        // Texture index built once; reused for every subset resolution below.
+        var rawIndex = BuildTextureIndex(terrainReader);
 
         // Materialize each placed snode as a RegionInstance. We need per-instance texsetAbbr
         // (authored per-snode in nodes.gas), so walk region graphs rather than the flat
@@ -15008,15 +15002,9 @@ void main()
         var layout = RegionLayout.Build(graph, ResolveModel);
         _regionLayout = layout;
 
-        // Build a bare-filename → full-path .raw index on demand (same pattern as
-        // LoadSnoTexturesFromTank), used every time a subset's texture is first seen.
-        var rawIndex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in terrainReader.ListFiles())
-        {
-            if (!p.EndsWith(".raw", StringComparison.OrdinalIgnoreCase)) continue;
-            var bare = Path.GetFileNameWithoutExtension(p);
-            if (!rawIndex.ContainsKey(bare)) rawIndex[bare] = p;
-        }
+        // Build a bare-filename → full-path texture index on demand (DS1 .raw
+        // and DS2 .dds), used every time a subset's texture is first seen.
+        var rawIndex = BuildTextureIndex(terrainReader);
 
         foreach (var node in graph.Nodes)
         {
@@ -15337,15 +15325,9 @@ void main()
         // in apply now that the guid-addressed views are rebuilt.
         ReplayPendingRegionFades();
 
-        // .raw texture index for new terrain. Already-decoded textures
+        // Texture index for new terrain. Already-decoded textures
         // short-circuit on _snoTextures.ContainsKey.
-        var rawIndex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in terrainReader.ListFiles())
-        {
-            if (!p.EndsWith(".raw", StringComparison.OrdinalIgnoreCase)) continue;
-            var bare = Path.GetFileNameWithoutExtension(p);
-            if (!rawIndex.ContainsKey(bare)) rawIndex[bare] = p;
-        }
+        var rawIndex = BuildTextureIndex(terrainReader);
 
         int placedNew = 0;
         int instancesAdded = 0;
@@ -25870,6 +25852,21 @@ void main()
     /// DS1 SNOs reference textures by basename (e.g. "t_grs01"), with the canonical
     /// location varying between terrain/logic tanks — basename matching side-steps that.
     /// </summary>
+    /// <summary>Bare texture basename -> tank path, covering DS1 .raw and DS2
+    /// .dds. If both share a basename, .raw wins (legacy mod override).</summary>
+    private static Dictionary<string, string> BuildTextureIndex(TankReader reader)
+    {
+        var index = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in reader.ListFiles())
+        {
+            bool raw = path.EndsWith(".raw", StringComparison.OrdinalIgnoreCase);
+            if (!raw && !path.EndsWith(".dds", StringComparison.OrdinalIgnoreCase)) continue;
+            var bare = Path.GetFileNameWithoutExtension(path);
+            if (!index.ContainsKey(bare) || raw) index[bare] = path;
+        }
+        return index;
+    }
+
     private void LoadSnoTexturesFromTank(string tankPath)
     {
         if (_gl is null || _sno is null) return;
@@ -25877,15 +25874,7 @@ void main()
         using var tank = TankFile.Open(tankPath);
         var reader = new TankReader(tank);
 
-        var index = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in reader.ListFiles())
-        {
-            if (!path.EndsWith(".raw", StringComparison.OrdinalIgnoreCase)) continue;
-            var bare = Path.GetFileNameWithoutExtension(path);
-            // First match wins; most DS1 basenames are unique within a tank. A future pass
-            // can promote collision handling if a terrain/logic merge actually shows one.
-            if (!index.ContainsKey(bare)) index[bare] = path;
-        }
+        var index = BuildTextureIndex(reader);
 
         var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var s in _sno.Subsets) unique.Add(s.TextureName);
