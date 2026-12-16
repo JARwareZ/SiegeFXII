@@ -19699,6 +19699,11 @@ void main()
     private void DrawCompass(int viewportW, int viewportH)
     {
         if (_iconRenderer is null) return;
+        if (UsesDs2Hud)
+        {
+            EnsureDs2Hud()?.DrawRadar(_iconRenderer, viewportW, viewportH, _camera.Yaw);
+            return;
+        }
         EnsureCompassTextures();
         if (_compassCover is null) return;
         float scale = Hud.HudScale.Hud(viewportH); // ALPHA-2V — shared HUD baseline + UI-scale knob
