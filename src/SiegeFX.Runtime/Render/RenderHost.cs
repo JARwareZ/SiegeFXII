@@ -52,6 +52,9 @@ public sealed partial class RenderHost : IDisposable
     private TankFile? _ds2MenuLogicTank;
     private TankFile? _ds2MenuObjectsTank;
     private TankFile? _ds2MenuLanguageTank;
+    // DS2 in-game HUD (data_bar + character_awp) on the DS2 play path.
+    private Hud.Ds2Hud? _ds2Hud;
+    private bool _ds2HudTried;
 
     // Phase 10e — play-region mode. Populated by LoadPlayActors from a spawned ActorSpawner;
     // OnUpdate ticks the runtime + drains the bus each 20 Hz step, OnRender issues a skinned
@@ -12729,7 +12732,15 @@ void main()
                 // → toggle inventory; slot N → set active for RMB. Cursor
                 // outside the AWP rect falls through to world / panel
                 // handlers below.
-                if (btn == MouseButton.Left && _player is not null)
+                // DS2 HUD hotspots (data_bar + character_awp) own their clicks
+                // before the DS1 AWP/data_bar paths; both are skipped below.
+                if (btn == MouseButton.Left && UsesDs2Hud && _player is not null)
+                {
+                    int dmx = (int)MousePx(m).X, dmy = (int)MousePx(m).Y;
+                    var dfb = _window.FramebufferSize;
+                    if (EnsureDs2Hud()?.MouseDown(dfb.X, dfb.Y, dmx, dmy) == true) return;
+                }
+                if (btn == MouseButton.Left && _player is not null && !UsesDs2Hud)
                 {
                     int mx = (int)MousePx(m).X, my = (int)MousePx(m).Y;
                     // SC-HUD-DRAG — while Shift is held, LMB is reserved for
@@ -12944,13 +12955,13 @@ void main()
                     // gate), so this swallows the click even when no modal is
                     // up — otherwise pause/potion/journal/menu buttons would
                     // fall through to click-to-move.
-                    var dbDown = _dataBar.MouseDown(_window.FramebufferSize.X, _window.FramebufferSize.Y, mx, my);
+                    var dbDown = UsesDs2Hud ? null : _dataBar.MouseDown(_window.FramebufferSize.X, _window.FramebufferSize.Y, mx, my);
                     if (dbDown is not null) return;
                     // SC-DATABAR-DOCK — pressing the EMPTY band (no button)
                     // arms the relocate drag; releasing in the other half of
                     // the screen docks the bar there (manual: drag to top).
                     var dbBand = Hud.DataBar.ProjectBgRect(_window.FramebufferSize.X, _window.FramebufferSize.Y);
-                    if (my >= dbBand.Y && my < dbBand.Y + dbBand.H)
+                    if (!UsesDs2Hud && my >= dbBand.Y && my < dbBand.Y + dbBand.H)
                     {
                         _dataBarDragArm = true;
                         return;
@@ -13631,6 +13642,12 @@ void main()
                     return;
                 }
                 if (btn == MouseButton.Left) _awpPressed = Hud.CharacterAwp.HitTarget.None;
+                if (btn == MouseButton.Left && UsesDs2Hud)
+                {
+                    var ufb = _window.FramebufferSize;
+                    var click = EnsureDs2Hud()?.MouseUp(ufb.X, ufb.Y, (int)MousePx(m).X, (int)MousePx(m).Y);
+                    if (click is not null) { OnDs2HudClick(click.Value.Name, click.Value.Action); return; }
+                }
                 // SC-EQUIP-ROUTING — DS1's press-drag-release equip: releasing
                 // a dragged cursor item over a paperdoll slot equips it there
                 // (MouseDown previously had the only paperdoll path, so the
@@ -13760,13 +13777,13 @@ void main()
                 {
                     // SC-VIEW-ROTATE — releasing ends the character spin.
                     if (_pdViewActive) { _pdViewActive = false; return; }
-                    var dbClick = _dataBar.MouseUp(
+                    var dbClick = UsesDs2Hud ? null : _dataBar.MouseUp(
                         _window.FramebufferSize.X, _window.FramebufferSize.Y,
                         (int)MousePx(m).X, (int)MousePx(m).Y);
                     if (dbClick is not null) { OnDataBarClick(dbClick.Value); return; }
                     // SC-DATABAR-DOCK — finish the relocate drag: released
                     // in the opposite half → dock there; persists via prefs.
-                    if (_dataBarDragArm)
+                    if (!UsesDs2Hud && _dataBarDragArm)
                     {
                         _dataBarDragArm = false;
                         bool wantTop = MousePx(m).Y < _window.FramebufferSize.Y * 0.5f;
@@ -14141,14 +14158,20 @@ void main()
                 // Phase 22-A SC-HUD-DATABAR — keep hover state fresh so per-
                 // button textures swap to _hov on rollover. Per-frame cost is
                 // 7 rect tests; negligible.
-                _dataBar.UpdateHover(_window.FramebufferSize.X, _window.FramebufferSize.Y, (int)pos.X, (int)pos.Y);
-                // INFORAIL — AWP button hover swap. Tracks rail state so
-                // CharacterAwp swaps to the -hov atlas when the cursor is
-                // over either the wide Inventory button or the close arrow.
-                bool awpRailOpen = _charPanelOpen || _inventoryOpen ||
-                                  (_spellBookOpen && _spellbookOpenedWithI);
-                _awpHover = _characterAwp.HitTest((int)pos.X, (int)pos.Y,
-                                                  _window.FramebufferSize.Y, awpRailOpen || _awpExpertMode);
+                if (UsesDs2Hud)
+                {
+                    var hfb = _window.FramebufferSize;
+                    EnsureDs2Hud()?.UpdateHover(hfb.X, hfb.Y, (int)pos.X, (int)pos.Y);
+                    _awpHover = Hud.CharacterAwp.HitTarget.None;
+                }
+                else
+                {
+                    _dataBar.UpdateHover(_window.FramebufferSize.X, _window.FramebufferSize.Y, (int)pos.X, (int)pos.Y);
+                    bool awpRailOpen = _charPanelOpen || _inventoryOpen ||
+                                      (_spellBookOpen && _spellbookOpenedWithI);
+                    _awpHover = _characterAwp.HitTest((int)pos.X, (int)pos.Y,
+                                                      _window.FramebufferSize.Y, awpRailOpen || _awpExpertMode);
+                }
                 // Phase 21d-2a-viii-b — creator hover updates so ◄► buttons
                 // highlight under the cursor.
                 if (_creator.IsOpen)
@@ -14738,6 +14761,85 @@ void main()
     /// step 5+).</para></summary>
     /// <summary>DS2 no-arg boot: open DS2 tanks and show the GAS-driven main
     /// menu instead of dropping straight into the tutorial region.</summary>
+    /// <summary>DS2 play path: booted from the DS2 tanks (menu or skip) or an
+    /// explicit --play-region whose logic tank is a ds2res. DS1 paths keep
+    /// their existing HUD widgets untouched.</summary>
+    private bool UsesDs2Hud =>
+        _playResolver is not null && (_ds2ResourcesDir is not null
+            || (_ds1ResourcesDir is null && _playLogicTankPath is not null
+                && _playLogicTankPath.EndsWith(".ds2res", StringComparison.OrdinalIgnoreCase)));
+
+    private Hud.Ds2Hud? EnsureDs2Hud()
+    {
+        if (_ds2Hud is not null || _ds2HudTried || _gl is null || _playResolver is null)
+            return _ds2Hud;
+        _ds2HudTried = true;
+        try { _ds2Hud = new Hud.Ds2Hud(_gl, _playResolver); }
+        catch (Exception ex) { Console.Error.WriteLine($"[ds2-hud] init failed: {ex.Message}"); }
+        return _ds2Hud;
+    }
+
+    private void OnDs2HudClick(string widget, string action)
+    {
+        string a = action.Trim();
+        string key = a.ToLowerInvariant();
+        Console.WriteLine($"[ds2-hud] click '{widget}' -> {(a.Length == 0 ? "<none>" : a)}");
+        if (key.StartsWith("character_slot_", StringComparison.Ordinal))
+        {
+            if (int.TryParse(key[^1..], out int n) && n >= 1 && n <= 4)
+            {
+                SetActiveAbilitySlot(n - 1);
+                _audio?.Play(SfxGuiInventory);
+            }
+            return;
+        }
+        switch (key)
+        {
+            case "toggle_pause":
+            case "togglepause$":
+                TogglePause(); _audio?.Play(SfxGuiInventory); break;
+            case "togglejournal$":
+            case "toggle_journal":
+                _questLogOpen = !_questLogOpen; _audio?.Play(SfxGuiInventory); break;
+            case "activatemultiinventories$":
+            case "toggle_inventory":
+                _paperdollTargetIndex = 0;
+                _inventoryOpen = !_inventoryOpen;
+                _charPanelOpen = _inventoryOpen || _charPanelOpen;
+                if (_inventoryOpen) OpenAllPartyInventories();
+                _audio?.Play(SfxGuiInventory); break;
+            case "labels_on":
+            case "labels_off":
+            case "toggle_item_labels":
+                _overheadLabelsVisible = !_overheadLabelsVisible;
+                Console.WriteLine($"[data_bar] labels = {(_overheadLabelsVisible ? "ON" : "OFF")}");
+                _audio?.Play(SfxGuiInventory); break;
+            case "options_menu":
+                if (_player is not null && !_optionsMenu.IsOpen) OpenOptionsMenu();
+                _audio?.Play(SfxGuiInventory); break;
+            case "drink_health_potions":
+                DrinkLowestPotion(isHealth: true); break;
+            case "drink_mana_potions":
+                DrinkLowestPotion(isHealth: false); break;
+            case "radar_size_up":
+                if (_ds2Hud is not null) _ds2Hud.RadarLarge = true; break;
+            case "radar_size_down":
+                if (_ds2Hud is not null) _ds2Hud.RadarLarge = false; break;
+            case "character":
+                if (_cursorItem is not null) TryTransferCursorItemToMember(0);
+                else
+                {
+                    if (_paperdollTargetIndex != 0) { _paperdollTargetIndex = 0; _charPanelOpen = true; }
+                    else _charPanelOpen = !_charPanelOpen;
+                    _audio?.Play(SfxGuiInventory);
+                }
+                break;
+            default:
+                Console.WriteLine($"[ds2-hud] unsupported action '{a}' on '{widget}' (clamped)");
+                break;
+        }
+    }
+
     private void LoadDs2Menu(string ds2ResourcesDir)
     {
         if (_gl is null) return;
@@ -33906,6 +34008,12 @@ void main()
     private void DrawDataBar(int viewportW, int viewportH)
     {
         if (_iconRenderer is null) return;
+        if (UsesDs2Hud)
+        {
+            EnsureDs2Hud()?.DrawDataBar(_iconRenderer, _textRenderer, viewportW, viewportH,
+                PausedForDisplay, _overheadLabelsVisible);
+            return;
+        }
         EnsureDataBarTextures();
 
         // Dockbar background — stretches full viewport width. Gas authors
@@ -45356,6 +45464,8 @@ void main()
         // no-op rather than a use-after-dispose on a freed GL handle.
         _fragDebris.Clear();
         _fragAssets.Clear();
+        _ds2Hud?.Dispose();
+        _ds2Hud = null;
         _textRenderer?.Dispose();
         _barRenderer?.Dispose();
         _iconRenderer?.Dispose();
