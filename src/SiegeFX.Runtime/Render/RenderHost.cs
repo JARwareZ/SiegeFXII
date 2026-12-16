@@ -41949,7 +41949,10 @@ void main()
         {
             if (_ds2Menu is not null && _barRenderer is not null && _textRenderer is not null
                 && _iconRenderer is not null)
+            {
+                _gl.Viewport(0, 0, (uint)Math.Max(1, size.X), (uint)Math.Max(1, size.Y));
                 _ds2Menu.Draw(_barRenderer, _textRenderer, _iconRenderer, size.X, size.Y, (float)dt);
+            }
             return;
         }
         // Phase 24-MAINMENU step 1+2 — boot mode renders the splash → main
