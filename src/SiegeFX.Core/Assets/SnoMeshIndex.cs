@@ -91,16 +91,19 @@ public sealed class SnoMeshIndex
                     continue;
                 }
 
-                // The index sits in any .gas file under /world/global/siege_nodes/. DS1 uses a
-                // mix of names — `misc_<set>.gas`, `generic.gas`, per-level `misc_*_NN.gas` —
-                // and any of them can hold `[mesh_file*]` blocks. Other .gas files in these
-                // folders (naming_key, etc.) simply have no matching header and get ignored.
+                // DS1 keeps its index under /world/global/siege_nodes/ (misc_*.gas,
+                // generic.gas, misc_*_NN.gas) with [mesh_file*] blocks. DS2 instead
+                // puts a [node_mesh_index] block in each region's
+                // index/node_mesh_index.gas mapping hex mesh guid -> SNO basename.
                 if (!path.EndsWith(".gas", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!path.Contains("/siege_nodes/", StringComparison.OrdinalIgnoreCase)) continue;
+                bool isDs1Index = path.Contains("/siege_nodes/", StringComparison.OrdinalIgnoreCase);
+                bool isDs2Index = path.EndsWith("/node_mesh_index.gas", StringComparison.OrdinalIgnoreCase);
+                if (!isDs1Index && !isDs2Index) continue;
 
                 var bytes = tank.ExtractToMemory(path);
                 var doc = GasDocument.Load(bytes);
-                IndexGasDoc(doc, guidToBare);
+                if (isDs1Index) IndexGasDoc(doc, guidToBare);
+                if (isDs2Index) IndexNodeMeshIndex(doc, guidToBare);
             }
         }
 
@@ -133,6 +136,23 @@ public sealed class SnoMeshIndex
         }
         foreach (var child in node.Children)
             IndexNode(child, guidToBare);
+    }
+
+
+    private static void IndexNodeMeshIndex(GasDocument doc, Dictionary<uint, string> guidToBare)
+    {
+        foreach (var root in doc.Roots)
+        {
+            if (!root.Header.StartsWith("node_mesh_index", StringComparison.OrdinalIgnoreCase))
+                continue;
+            foreach (var a in root.Attributes)
+            {
+                uint guid = ParseHexU32(a.Name);
+                var bare = a.Value.Trim().Trim('"');
+                if (guid != 0 && bare.Length > 0)
+                    guidToBare.TryAdd(guid, bare);
+            }
+        }
     }
 
     private static string BareName(string path)
