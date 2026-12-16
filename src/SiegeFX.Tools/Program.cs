@@ -4730,7 +4730,8 @@ static int CmdRegionNeighbors(string[] a)
 
     Console.WriteLine($"summary: placed {placed}/{resolvedPaths.Count} neighbor(s), " +
                       $"{totalInstances:N0} instance(s); " +
-                      $"unresolved={world.UnresolvedStitchCount} dangling={world.DanglingStitchCount}");
+                      $"unresolved={world.UnresolvedStitchCount} dangling={world.DanglingStitchCount} " +
+                      $"external={world.ExternalStitchCount}");
     return placed == resolvedPaths.Count && unresolved.Count == 0 ? 0 : 5;
 }
 
@@ -4822,6 +4823,7 @@ static int CmdWorldLayout(string[] a)
     Console.WriteLine($"Unreachable       : {world.UnreachableRegionCount}");
     Console.WriteLine($"Unresolved stitch : {world.UnresolvedStitchCount}");
     Console.WriteLine($"Dangling stitch   : {world.DanglingStitchCount}");
+    Console.WriteLine($"External stitch   : {world.ExternalStitchCount}");
     Console.WriteLine($"Global snodes     : {world.Transforms.Count:N0}");
 
     // Spatial extent of the placed world, handy for sanity-checking that regions
@@ -5534,6 +5536,7 @@ static int CmdAspFuzz(string[] a)
     using var tank = TankFile.Open(a[0]);
     var reader = new TankReader(tank);
     int total = 0, failed = 0, skeletal = 0, skinned = 0;
+    int skippedFiles = 0, skippedTris = 0;
     long totalBytes = 0;
     // Phase 4 audit: track ASP version distribution. The reference doc lists ten+
     // possible versions (V1_2..V5_0); knowing which actually ship in DS1 anchors
@@ -5550,7 +5553,17 @@ static int CmdAspFuzz(string[] a)
         totalBytes += bytes.Length;
         try
         {
-            var mesh = AspMesh.Load(bytes);
+            AspMesh mesh;
+            try { mesh = AspMesh.Load(bytes); }
+            catch (InvalidDataException)
+            {
+                mesh = AspMesh.Load(bytes, tolerateCorruptTriangles: true);
+                if (mesh.SkippedTriangles.Count == 0) throw;
+                skippedFiles++;
+                skippedTris += mesh.SkippedTriangles.Count;
+                Console.Error.WriteLine(
+                    $"  [corrupt] {path}: skipped {mesh.SkippedTriangles.Count} corrupt face(s)");
+            }
             if (mesh.BoneCount > 0) skeletal++;
             if (mesh.HasSkin) skinned++;
             var key = $"v{mesh.AspVersionMajor}.{mesh.AspVersionMinor}";
@@ -5562,7 +5575,8 @@ static int CmdAspFuzz(string[] a)
             failed++;
         }
     }
-    Console.WriteLine($"fuzzed {total} .asp file(s), {totalBytes:N0} bytes; {failed} failure(s), {skeletal} w/skeleton, {skinned} w/skin");
+    Console.WriteLine($"fuzzed {total} .asp file(s), {totalBytes:N0} bytes; {failed} failure(s), {skeletal} w/skeleton, {skinned} w/skin" +
+                      (skippedFiles > 0 ? $", {skippedTris} corrupt face(s) skipped in {skippedFiles} file(s)" : ""));
     if (byVersion.Count > 0)
     {
         Console.Write("  versions:");
