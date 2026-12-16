@@ -5,6 +5,49 @@ namespace SiegeFX.Tests;
 public class GasDs2Tests
 {
     [Fact]
+    public void IgnoresStrayTopLevelClosingBraces()
+    {
+        // DS2 ships doubled `}}` / extra top-level `}` between templates.
+        var doc = GasDocument.Parse("""
+            [a]
+            {
+                x = 1;
+            }
+            }}
+            [b]
+            {
+                y = 2;
+            }
+            """);
+
+        Assert.Equal(["a", "b"], doc.Roots.Select(r => r.Header));
+        Assert.Equal("1", Assert.Single(doc.Roots[0].Attributes).Value);
+        Assert.Equal("2", Assert.Single(doc.Roots[1].Attributes).Value);
+    }
+
+    [Fact]
+    public void ToleratesDuplicatedHeaderBeforeOpeningBrace()
+    {
+        // obj_usable.gas repeats `[textures]` twice before the block's `{`.
+        var doc = GasDocument.Parse("""
+            [aspect]
+            {
+                [textures]
+                [textures]
+                {
+                    0 = b_i_tex;
+                }
+            }
+            """);
+
+        var aspect = Assert.Single(doc.Roots);
+        var textures = Assert.Single(aspect.Children);
+        Assert.Equal("textures", textures.Header);
+        Assert.Equal(new GasAttribute("0", null, "b_i_tex"),
+            Assert.Single(textures.Attributes));
+    }
+
+    [Fact]
     public void ParsesBlockWhoseOpeningBraceIsMissing()
     {
         // set_definitions.gas drops the `{` after one `[*]` header but keeps its attributes.

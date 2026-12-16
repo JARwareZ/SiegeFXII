@@ -92,12 +92,31 @@ public sealed class GasDocument
                 }
                 var c = _src[_pos];
                 if (c == closing) break;
+                // DS2 ships files with stray top-level '}' (often a doubled `}}` after a
+                // template); the retail engine ignores them. Only tolerate at top level so
+                // a missing ';' inside a block still fails like DS1 expects.
+                if (c == '}' && closing == '\0') { _pos++; continue; }
 
                 if (c == '[')
                 {
                     var headerLine = _line;
                     var header = ReadBracketedHeader();
                     SkipTrivia();
+                    // DS2 repeats a block header before its '{' (`[textures]\n[textures]\n{`).
+                    // Consume repeated identical headers but stop on a different one.
+                    while (_pos < _src.Length && _src[_pos] == '[')
+                    {
+                        var savePos = _pos;
+                        var saveLine = _line;
+                        var next = ReadBracketedHeader();
+                        if (next != header)
+                        {
+                            _pos = savePos;
+                            _line = saveLine;
+                            break;
+                        }
+                        SkipTrivia();
+                    }
                     // DS1 ships with asset typos between ']' and the body's '{': stray
                     // alphanumerics (`[anim_files]d`) or entire misplaced attribute lines
                     // (`[physics]\n gib_gore_good = true; \n {...}`). The retail game loads
