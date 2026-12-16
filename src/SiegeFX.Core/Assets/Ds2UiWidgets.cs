@@ -27,7 +27,11 @@ public readonly record struct Ds2UiTransform(float Scale, float OffsetX, float O
         ((px - OffsetX) / Scale, (py - OffsetY) / Scale);
 }
 
-public enum Ds2UiWidgetKind { Button, Text, Window, TextBox, ObjectView, Other }
+public enum Ds2UiWidgetKind
+{
+    Button, Text, Window, TextBox, ObjectView, StatusBar, Itemslot,
+    RadioButton, Checkbox, Slider, SelectionTexture, Dockbar, Listener, Other
+}
 
 /// <summary>One widget from a DS2 interface GAS file (main_menu.gas et al.).</summary>
 public sealed class Ds2UiWidget
@@ -50,6 +54,29 @@ public sealed class Ds2UiWidget
     public string? DownTexture { get; init; }
     public string? UpTexture { get; init; }
     public string? DisabledTexture { get; init; }
-
+    public string? CheckedTexture { get; init; }
+    public string? CheckedHoverTexture { get; init; }
+    public string? CheckedDownTexture { get; init; }
+    public bool Visible { get; init; } = true;
+    public string? ParentName { get; init; }
+    public int RightAnchor { get; init; }
+    public int BottomAnchor { get; init; }
+    public bool StretchX { get; init; }
+    public float Alpha { get; init; } = 1f;
+    public string? DynamicEdge { get; init; }
+    public string? Layer { get; init; }
+    public string? SlotType { get; init; }
+    public string? RadioGroup { get; init; }
+    public IReadOnlyDictionary<string, string> Messages { get; init; } =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    public string? CheckAction { get; init; }
+    public string? UncheckAction { get; init; }
+    public bool HasGroup(string group)
+    {
+        if (string.IsNullOrEmpty(Group)) return false;
+        foreach (var part in Group.Split(','))
+            if (string.Equals(part.Trim(), group, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
 }
 

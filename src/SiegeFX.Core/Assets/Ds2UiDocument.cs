@@ -18,13 +18,13 @@ public sealed class Ds2UiDocument
         var flat = new List<(Ds2UiWidget W, int Index)>();
         int seq = 0;
         foreach (var node in root.Children)
-            Walk(node, null, null, flat, ref seq);
+            Walk(node, null, null, null, true, flat, ref seq);
         return new(flat.OrderBy(x => x.W.DrawOrder).ThenBy(x => x.Index)
             .Select(x => x.W).ToList());
     }
 
     static void Walk(GasNode node, string? inheritedGroup, Ds2UiRect? parentButton,
-        List<(Ds2UiWidget W, int Index)> sink, ref int seq)
+        string? parentName, bool parentVisible, List<(Ds2UiWidget W, int Index)> sink, ref int seq)
     {
         var (kind, name) = ParseHeader(node.Header);
         if (kind is null) return; // e.g. embedded [messages] block
@@ -33,18 +33,20 @@ public sealed class Ds2UiDocument
         int Int(string key, int fallback = 0) => attrs.TryGetValue(key, out var v)
             && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
             ? n : fallback;
+        float Float(string key, float fallback = 0f) => attrs.TryGetValue(key, out var v)
+            && float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var f)
+            ? f : fallback;
+        bool Bool(string key, bool fallback) => attrs.TryGetValue(key, out var v)
+            ? bool.TryParse(v.Trim(), out var b) ? b : fallback : fallback;
 
         var group = Str("group") ?? inheritedGroup;
         var rect = ParseRect(Str("rect")) ?? new Ds2UiRect(0, 0, 0, 0);
         var messages = node.Children.FirstOrDefault(c => c.Header.StartsWith("messages",
             StringComparison.OrdinalIgnoreCase));
-        string? Message(string key)
-        {
-            if (messages is null) return null;
-            foreach (var a in messages.Attributes)
-                if (string.Equals(a.Name, key, StringComparison.OrdinalIgnoreCase)) return a.Value;
-            return null;
-        }
+        var msgMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (messages is not null)
+            foreach (var a in messages.Attributes) msgMap[a.Name] = a.Value;
+        string? Message(string key) => msgMap.TryGetValue(key, out var v) ? v : null;
         string? LoadTex(string? msg)
         {
             if (string.IsNullOrEmpty(msg)) return null;
@@ -68,11 +70,14 @@ public sealed class Ds2UiDocument
             return null;
         }
 
+        var visible = parentVisible && Bool("visible", true);
         var widget = new Ds2UiWidget
         {
             Name = name ?? "",
             Kind = kind.Value,
             Group = group,
+            ParentName = parentName,
+            Visible = visible,
             DrawOrder = Int("draw_order"),
             Rect = rect,
             ParentButtonRect = kind == Ds2UiWidgetKind.Text ? parentButton : null,
@@ -84,10 +89,24 @@ public sealed class Ds2UiDocument
             Justify = (Str("justify") ?? "left").Trim().ToLowerInvariant(),
             HelpText = Unquote(Str("help_text")),
             Action = ActionCall(Message("onbuttonpress")),
+            CheckAction = ActionCall(Message("oncheck")),
+            UncheckAction = ActionCall(Message("onuncheck")),
             HoverTexture = LoadTex(Message("onrollover")),
             DownTexture = LoadTex(Message("onlbuttondown")),
             UpTexture = LoadTex(Message("onlbuttonup")),
             DisabledTexture = LoadTex(Message("none")) ?? LoadTex(Message("disable")),
+            CheckedTexture = LoadTex(Message("oncheck")) ?? LoadTex(Message("onlbuttonupchecked")),
+            CheckedHoverTexture = LoadTex(Message("onrolloverchecked")),
+            CheckedDownTexture = LoadTex(Message("onlbuttondownchecked")),
+            RightAnchor = Int("right_anchor"),
+            BottomAnchor = Int("bottom_anchor"),
+            StretchX = Bool("stretch_x", false),
+            Alpha = Float("alpha", 1f),
+            DynamicEdge = Str("dynamic_edge")?.Trim().ToLowerInvariant(),
+            Layer = Str("layer")?.Trim(),
+            SlotType = Str("slot_type")?.Trim(),
+            RadioGroup = Str("radio_group")?.Trim(),
+            Messages = msgMap,
         };
         sink.Add((widget, seq++));
 
@@ -95,7 +114,7 @@ public sealed class Ds2UiDocument
         foreach (var child in node.Children)
         {
             if (ReferenceEquals(child, messages)) continue;
-            Walk(child, group, childButton, sink, ref seq);
+            Walk(child, group, childButton, widget.Name, visible, sink, ref seq);
         }
     }
 
@@ -122,6 +141,14 @@ public sealed class Ds2UiDocument
                     "window" => Ds2UiWidgetKind.Window,
                     "text_box" => Ds2UiWidgetKind.TextBox,
                     "object_view" => Ds2UiWidgetKind.ObjectView,
+                    "status_bar" => Ds2UiWidgetKind.StatusBar,
+                    "itemslot" => Ds2UiWidgetKind.Itemslot,
+                    "radio_button" => Ds2UiWidgetKind.RadioButton,
+                    "checkbox" => Ds2UiWidgetKind.Checkbox,
+                    "slider" => Ds2UiWidgetKind.Slider,
+                    "selection_texture" => Ds2UiWidgetKind.SelectionTexture,
+                    "dockbar" => Ds2UiWidgetKind.Dockbar,
+                    "listener" => Ds2UiWidgetKind.Listener,
                     _ => Ds2UiWidgetKind.Other,
                 };
             }
