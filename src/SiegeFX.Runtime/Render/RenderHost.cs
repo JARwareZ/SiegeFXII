@@ -14682,8 +14682,7 @@ void main()
         {
             try
             {
-                var bootFont = SiegeFX.Core.Assets.BitmapFont.TryLoadByName(
-                    resolver, "b_gui_fnt_12p_copperplate-light");
+                var bootFont = SiegeFX.Core.Assets.BitmapFont.TryLoadHud(resolver, "12p");
                 if (bootFont is not null)
                 {
                     _textRenderer.SetFont(bootFont);
@@ -14696,14 +14695,9 @@ void main()
                 // ALPHA-2H — authored size variants (gas font_type per control:
                 // 14p store nameplates, 16/20p titles). Best-effort: a missing
                 // variant falls back to the 12p default at the call sites.
-                foreach (var (key, name) in new[]
+                foreach (var key in new[] { "14p", "16p", "20p" })
                 {
-                    ("14p", "b_gui_fnt_14p_copperplate-light"),
-                    ("16p", "b_gui_fnt_16p_copperplate-light"),
-                    ("20p", "b_gui_fnt_20p_copperplate-light"),
-                })
-                {
-                    var vf = SiegeFX.Core.Assets.BitmapFont.TryLoadByName(resolver, name);
+                    var vf = SiegeFX.Core.Assets.BitmapFont.TryLoadHud(resolver, key);
                     if (vf is not null) _textRenderer.AddFontVariant(key, vf);
                 }
             }
@@ -16211,8 +16205,7 @@ void main()
         // (modded installs that strip the GUI tank still get a working scene).
         if (_textRenderer is not null)
         {
-            var font = SiegeFX.Core.Assets.BitmapFont.TryLoadByName(
-                resolver, "b_gui_fnt_12p_copperplate-light");
+            var font = SiegeFX.Core.Assets.BitmapFont.TryLoadHud(resolver, "12p");
             if (font is not null)
             {
                 _textRenderer.SetFont(font);
@@ -16224,15 +16217,10 @@ void main()
                 Console.Error.WriteLine("  !! hud font missing — overlay text disabled");
             }
             // ALPHA-2H — authored size variants (see the boot-font site).
-            foreach (var (key, name) in new[]
-            {
-                ("14p", "b_gui_fnt_14p_copperplate-light"),
-                ("16p", "b_gui_fnt_16p_copperplate-light"),
-                ("20p", "b_gui_fnt_20p_copperplate-light"),
-            })
+            foreach (var key in new[] { "14p", "16p", "20p" })
             {
                 if (_textRenderer.HasFontVariant(key)) continue;
-                var vf = SiegeFX.Core.Assets.BitmapFont.TryLoadByName(resolver, name);
+                var vf = SiegeFX.Core.Assets.BitmapFont.TryLoadHud(resolver, key);
                 if (vf is not null) _textRenderer.AddFontVariant(key, vf);
             }
         }
