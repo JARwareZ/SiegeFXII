@@ -16026,15 +16026,29 @@ void main()
         // silently skip — TryCreate / RegisterClip never throw upward.
         try
         {
-            string soundTankPath = Path.Combine(Path.GetDirectoryName(logicTankPath) ?? "",
-                                                "Sound.dsres");
-            if (File.Exists(soundTankPath))
+            var resourcesDir = Path.GetDirectoryName(logicTankPath) ?? "";
+            string soundTankPath = Path.Combine(resourcesDir, "Sound.dsres");
+            var soundPaths = new List<string>();
+            if (File.Exists(soundTankPath)) soundPaths.Add(soundTankPath);
+            else
             {
-                _soundTanks = SoundTankSet.Open("Sound.dsres", new[] { soundTankPath });
-                var voicesTankPath = Path.Combine(Path.GetDirectoryName(soundTankPath) ?? "", "Voices.dsres");
-                if (_playVoicesTank is null && File.Exists(voicesTankPath))
-                    _playVoicesTank = TankFile.Open(voicesTankPath);
-                var soundReader = _soundTanks?.Readers[0];
+                foreach (var name in new[] { "Sound1.ds2res", "Sound2.ds2res" })
+                {
+                    var p = Path.Combine(resourcesDir, name);
+                    if (File.Exists(p)) soundPaths.Add(p);
+                }
+            }
+            if (soundPaths.Count > 0)
+            {
+                var soundLabel = string.Join("+", soundPaths.Select(p => Path.GetFileName(p) ?? p));
+                _soundTanks = SoundTankSet.Open(soundLabel, soundPaths);
+                Console.WriteLine($"  audio: tanks open ({soundLabel} — {_soundTanks?.TankCount ?? 0} tank(s))");
+                foreach (var voiceName in new[] { "Voices.dsres", "Voices.ds2res" })
+                {
+                    if (_playVoicesTank is not null) break;
+                    var voicesTankPath = Path.Combine(resourcesDir, voiceName);
+                    if (File.Exists(voicesTankPath)) _playVoicesTank = TankFile.Open(voicesTankPath);
+                }
                 _audio = SiegeFX.Audio.AudioEngine.TryCreate();
                 // Phase 22-SC-MUSIC-B — share the OpenAL context with the
                 // music player. Null-tolerant: TryCreate returns null when
@@ -16052,10 +16066,16 @@ void main()
                     // pitch — same behavior as pre-xii.
                     try
                     {
-                        var (seds, sedDiags) = SiegeFX.Core.Assets.SedStore.Load(soundReader!);
-                        _sedStore = seds;
-                        Console.WriteLine($"  audio: SED registry loaded — {seds.Count} descriptors");
-                        foreach (var d in sedDiags) Console.Error.WriteLine($"  sed: {d}");
+                        var merged = new Dictionary<string, SiegeFX.Core.Assets.SedDescriptor>(
+                            StringComparer.OrdinalIgnoreCase);
+                        foreach (var soundReader in _soundTanks!.Readers)
+                        {
+                            var (seds, sedDiags) = SiegeFX.Core.Assets.SedStore.Load(soundReader);
+                            foreach (var (k, v) in seds) merged[k] = v;
+                            foreach (var d in sedDiags) Console.Error.WriteLine($"  sed: {d}");
+                        }
+                        _sedStore = merged;
+                        Console.WriteLine($"  audio: SED registry loaded — {merged.Count} descriptors");
                     }
                     catch (Exception sex)
                     {
@@ -16135,8 +16155,10 @@ void main()
                             foreach (var mp in mapReader.ListFiles())
                             {
                                 var t = mp.TrimStart('/');
-                                if (!t.StartsWith("world/global/moods/", StringComparison.OrdinalIgnoreCase)) continue;
-                                if (!t.EndsWith(".gas", StringComparison.OrdinalIgnoreCase)) continue;
+                                bool isGlobalMood = t.StartsWith("world/global/moods/", StringComparison.OrdinalIgnoreCase);
+                                bool isDs2MapMood = t.StartsWith("world/maps/", StringComparison.OrdinalIgnoreCase)
+                                    && t.EndsWith("/moods/moods.gas", StringComparison.OrdinalIgnoreCase);
+                                if (!isGlobalMood && !isDs2MapMood) continue;
                                 var mDoc = SiegeFX.Core.Assets.GasDocument.Load(mapReader.ExtractToMemory(mp));
                                 merged ??= new Dictionary<string, SiegeFX.Core.Assets.MoodSetting>(
                                     moods, StringComparer.OrdinalIgnoreCase);
@@ -16172,6 +16194,15 @@ void main()
                         foreach (var d in sdbDiags) Console.Error.WriteLine($"  sounddb: {d}");
                         // SC-MATERIAL-MATRIX — the 393 source:dest:event rows.
                         var (sdbMatrix, sdbMatDiags) = SiegeFX.Core.Assets.SoundDb.LoadMaterialMatrix(logicReader);
+                        if (sdbMatrix.Count == 0)
+                        {
+                            var (ds2Matrix, ds2Diags) = Ds2SoundDb.LoadMaterialMatrix(logicReader);
+                            if (ds2Matrix.Count > 0)
+                            {
+                                sdbMatrix = ds2Matrix;
+                                sdbMatDiags = ds2Diags;
+                            }
+                        }
                         _soundDbMatrix = sdbMatrix;
                         Console.WriteLine($"  audio: sounddb material matrix — {sdbMatrix.Count} rows");
                         foreach (var d in sdbMatDiags) Console.Error.WriteLine($"  sounddb: {d}");
@@ -38297,8 +38328,12 @@ void main()
         var path = $"/sound/music/s_m_{trackBasename}.mp3";
         if (!_soundTanks.TryGetFile(path, out var actualPath))
         {
-            Console.Error.WriteLine($"  music: track '{path}' not in {_soundTanks.Label}");
-            return;
+            path = $"/sound/music/s_mu_{trackBasename}.mp3";
+            if (!_soundTanks.TryGetFile(path, out actualPath))
+            {
+                Console.Error.WriteLine($"  music: track '{path}' not in {_soundTanks.Label}");
+                return;
+            }
         }
         try
         {
@@ -38306,7 +38341,7 @@ void main()
             if (_music.Play(bytes))
             {
                 _currentMusicTrack = trackBasename;
-                Console.WriteLine($"  music: playing {path} ({bytes.Length:N0} bytes)");
+                Console.WriteLine($"  music: playing {actualPath} ({bytes.Length:N0} bytes)");
             }
         }
         catch (Exception ex)
@@ -39391,7 +39426,9 @@ void main()
     private void PlayMusicTrackBasename(string trackWithMaybePrefix)
     {
         var basename = trackWithMaybePrefix;
-        if (basename.StartsWith("s_m_", StringComparison.OrdinalIgnoreCase))
+        if (basename.StartsWith("s_mu_", StringComparison.OrdinalIgnoreCase))
+            basename = basename.Substring(5);
+        else if (basename.StartsWith("s_m_", StringComparison.OrdinalIgnoreCase))
             basename = basename.Substring(4);
         // Defensive .mp3 suffix strip — most moods author bare names but
         // a small number ship `standard_track = "s_m_Foo.mp3"` with the
