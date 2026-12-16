@@ -131,6 +131,52 @@ void main() {
         _gl.BindVertexArray(0);
     }
 
+    /// <summary>Draw <paramref name="tex"/> centered at (cx,cy), rotated by
+    /// <paramref name="angleRad"/> radians around its center (screen +Y down,
+    /// positive angle turns clockwise). Full 0..1 visual UV square.</summary>
+    public void DrawIconRotated(int viewportW, int viewportH, GlTexture tex,
+                                float cx, float cy, int w, int h, float angleRad,
+                                Vector4 tint)
+    {
+        if (w <= 0 || h <= 0 || tint.W <= 0f) return;
+        float hw = w * 0.5f, hh = h * 0.5f;
+        float c = MathF.Cos(angleRad), s = MathF.Sin(angleRad);
+        int wi = 0;
+        void Emit(float lx, float ly, float uu, float vv)
+        {
+            _verts[wi++] = cx + lx * c - ly * s;
+            _verts[wi++] = cy + lx * s + ly * c;
+            _verts[wi++] = uu;
+            _verts[wi++] = vv;
+        }
+        void Quad()
+        {
+            Emit(-hw, -hh, 0f, 1f);
+            Emit(-hw,  hh, 0f, 0f);
+            Emit( hw,  hh, 1f, 0f);
+            Emit(-hw, -hh, 0f, 1f);
+            Emit( hw,  hh, 1f, 0f);
+            Emit( hw, -hh, 1f, 1f);
+        }
+        Quad();
+        _shader.Use();
+        _shader.SetVec4("uTint", tint.X, tint.Y, tint.Z, tint.W);
+        var loc = _gl.GetUniformLocation(_shader.Handle, "uViewport");
+        if (loc >= 0) _gl.Uniform2(loc, (float)viewportW, (float)viewportH);
+        tex.Bind(TextureUnit.Texture0);
+        _shader.SetInt("uTex", 0);
+        _gl.BindVertexArray(_vao);
+        _gl.BindBuffer(GLEnum.ArrayBuffer, _vbo);
+        unsafe
+        {
+            fixed (float* p = _verts)
+                _gl.BufferData(GLEnum.ArrayBuffer, (nuint)(_verts.Length * sizeof(float)),
+                    p, GLEnum.DynamicDraw);
+        }
+        _gl.DrawArrays(GLEnum.Triangles, 0, (uint)VerticesPerQuad);
+        _gl.BindVertexArray(0);
+    }
+
     public void Dispose()
     {
         _shader.Dispose();
