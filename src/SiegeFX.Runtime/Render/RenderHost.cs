@@ -14948,7 +14948,7 @@ void main()
         Console.WriteLine($"  placed {world.PlacedRegionCount}/{entries.Count} region(s), " +
                           $"{_regionInstances.Count:N0} instance(s), " +
                           $"{_regionMeshes.Count:N0} unique SNO(s), {_snoTextures.Count:N0} texture(s)");
-        Console.WriteLine($"  unresolved={world.UnresolvedStitchCount} dangling={world.DanglingStitchCount} unreachable={world.UnreachableRegionCount}");
+        Console.WriteLine($"  unresolved={world.UnresolvedStitchCount} dangling={world.DanglingStitchCount} external={world.ExternalStitchCount} unreachable={world.UnreachableRegionCount}");
     }
 
     /// <summary>Loads a full region: opens both tanks, parses the region graph, walks the
@@ -15375,7 +15375,7 @@ void main()
         {
             Console.WriteLine($"  neighbor preload: {placedNew}/{toLoad.Count - 1} region(s) " +
                               $"({instancesAdded:N0} instance(s)" +
-                              $", world layout: unresolved={world.UnresolvedStitchCount} dangling={world.DanglingStitchCount})");
+                              $", world layout: unresolved={world.UnresolvedStitchCount} dangling={world.DanglingStitchCount} external={world.ExternalStitchCount})");
         }
         else
         {
