@@ -30623,6 +30623,15 @@ void main()
         _heroVariant = pick;
 
         string playerTemplate = HeroBodies.Template(pick.Gender);
+        // DS2 replaces DS1's farmboy/farmgirl archetypes with its own hero
+        // templates; use one when the DS1 template is absent from the store.
+        if (_templateStore is not null && !_templateStore.TryGet(playerTemplate, out _))
+        {
+            var ds2Template = pick.Gender == HeroGender.Girl
+                ? "hero_human_female" : "hero_human_male";
+            if (_templateStore.TryGet(ds2Template, out _))
+                playerTemplate = ds2Template;
+        }
         // Scid 0xffffff00 is well clear of region actor.gas scids (region scids are
         // 0x01xxxxxx); any stable out-of-band value works, this one is easy to spot
         // in the combat log.
