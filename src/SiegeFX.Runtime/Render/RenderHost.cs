@@ -1338,11 +1338,9 @@ public sealed partial class RenderHost : IDisposable
     // terrain meshes themselves. Without this in the play resolver, those
     // props rendered with the neutral fallback color.
     private SiegeFX.Core.Tank.TankFile? _playTerrainTank;
-    // Phase 18a — Sound.dsres pinned for the audio engine's clip lifetime.
-    // We only read .wav blobs out at LoadPlayActors time, but keeping the
-    // tank open is harmless and lets later sub-phases lazy-load extra SFX
-    // (hit, death, level-up) without re-opening the file.
-    private SiegeFX.Core.Tank.TankFile? _playSoundTank;
+    // Phase 18a — sound tanks pinned for the audio engine's clip lifetime:
+    // DS1 Sound.dsres, or DS2 Sound1.ds2res + Sound2.ds2res.
+    private SoundTankSet? _soundTanks;
     private SiegeFX.Audio.AudioEngine? _audio;
     // Phase 22-SC-MUSIC-B — single-channel streaming mp3 player for the
     // game's music track. Constructed alongside _audio (shares the
@@ -3878,9 +3876,8 @@ public sealed partial class RenderHost : IDisposable
     {
         if (_thunderClipTried) return _thunderClipReady;
         _thunderClipTried = true;
-        if (_playSoundTank is null) return false;
-        var reader = new SiegeFX.Core.Tank.TankReader(_playSoundTank);
-        _thunderClipReady = TryRegisterSfx(reader, AmbThunderClip, "/sound/effects/s_e_ambient_thunder.wav");
+        if (_soundTanks is null) return false;
+        _thunderClipReady = TryRegisterSfx(_soundTanks, AmbThunderClip, "/sound/effects/s_e_ambient_thunder.wav");
         return _thunderClipReady;
     }
 
@@ -14682,8 +14679,7 @@ void main()
         {
             try
             {
-                var bootFont = SiegeFX.Core.Assets.BitmapFont.TryLoadByName(
-                    resolver, "b_gui_fnt_12p_copperplate-light");
+                var bootFont = SiegeFX.Core.Assets.BitmapFont.TryLoadHud(resolver, "12p");
                 if (bootFont is not null)
                 {
                     _textRenderer.SetFont(bootFont);
@@ -14696,14 +14692,9 @@ void main()
                 // ALPHA-2H — authored size variants (gas font_type per control:
                 // 14p store nameplates, 16/20p titles). Best-effort: a missing
                 // variant falls back to the 12p default at the call sites.
-                foreach (var (key, name) in new[]
+                foreach (var key in new[] { "14p", "16p", "20p" })
                 {
-                    ("14p", "b_gui_fnt_14p_copperplate-light"),
-                    ("16p", "b_gui_fnt_16p_copperplate-light"),
-                    ("20p", "b_gui_fnt_20p_copperplate-light"),
-                })
-                {
-                    var vf = SiegeFX.Core.Assets.BitmapFont.TryLoadByName(resolver, name);
+                    var vf = SiegeFX.Core.Assets.BitmapFont.TryLoadHud(resolver, key);
                     if (vf is not null) _textRenderer.AddFontVariant(key, vf);
                 }
             }
@@ -14722,7 +14713,7 @@ void main()
             var soundPath = Path.Combine(ds1Resources, "Sound.dsres");
             if (File.Exists(soundPath))
             {
-                _playSoundTank = TankFile.Open(soundPath);
+                _soundTanks = SoundTankSet.Open("Sound.dsres", new[] { soundPath });
                 var voicesPath = Path.Combine(ds1Resources, "Voices.dsres");
                 if (File.Exists(voicesPath)) _playVoicesTank = TankFile.Open(voicesPath);
                 _audio = SiegeFX.Audio.AudioEngine.TryCreate();
@@ -14730,25 +14721,24 @@ void main()
                 ApplyOptionsAudio(); // ALPHA-2V — persisted volumes apply from first sound
                 // Phase 24-POLISH-C — register the frontend button click
                 // cues. Skipped silently when the audio device is missing.
-                if (_audio is not null)
+                if (_audio is not null && _soundTanks is not null)
                 {
-                    var soundReader = new TankReader(_playSoundTank);
-                    TryRegisterSfx(soundReader, SfxFrontendBigButton,
+                    TryRegisterSfx(_soundTanks, SfxFrontendBigButton,
                         "/sound/effects/s_e_frontend_big_button.wav");
-                    TryRegisterSfx(soundReader, SfxFrontendArrowButton,
+                    TryRegisterSfx(_soundTanks, SfxFrontendArrowButton,
                         "/sound/effects/s_e_frontend_arrow_button.wav");
-                    TryRegisterSfx(soundReader, SfxFrontendLogoFlyin,
+                    TryRegisterSfx(_soundTanks, SfxFrontendLogoFlyin,
                         "/sound/effects/s_e_frontend_logo_flyin.wav");
-                    TryRegisterSfx(soundReader, SfxFrontendLogoFlyout,
+                    TryRegisterSfx(_soundTanks, SfxFrontendLogoFlyout,
                         "/sound/effects/s_e_frontend_logo_flyout.wav");
                     // SC-FRONTEND-GEARS — the chrome's own machinery cues.
-                    TryRegisterSfx(soundReader, SfxFrontendMenuEnter,
+                    TryRegisterSfx(_soundTanks, SfxFrontendMenuEnter,
                         "/sound/effects/s_e_frontend_menu_enter.wav");
-                    TryRegisterSfx(soundReader, SfxFrontendMenuOpen,
+                    TryRegisterSfx(_soundTanks, SfxFrontendMenuOpen,
                         "/sound/effects/s_e_frontend_menu_open.wav");
-                    TryRegisterSfx(soundReader, SfxFrontendMenuClose,
+                    TryRegisterSfx(_soundTanks, SfxFrontendMenuClose,
                         "/sound/effects/s_e_frontend_menu_close.wav");
-                    TryRegisterSfx(soundReader, SfxFrontendMenuRoll,
+                    TryRegisterSfx(_soundTanks, SfxFrontendMenuRoll,
                         "/sound/effects/s_e_frontend_menu_roll.wav");
                 }
                 // SC-MENU-MUSIC — DS1's frontend theme loops under the menu;
@@ -16036,15 +16026,29 @@ void main()
         // silently skip — TryCreate / RegisterClip never throw upward.
         try
         {
-            string soundTankPath = Path.Combine(Path.GetDirectoryName(logicTankPath) ?? "",
-                                                "Sound.dsres");
-            if (File.Exists(soundTankPath))
+            var resourcesDir = Path.GetDirectoryName(logicTankPath) ?? "";
+            string soundTankPath = Path.Combine(resourcesDir, "Sound.dsres");
+            var soundPaths = new List<string>();
+            if (File.Exists(soundTankPath)) soundPaths.Add(soundTankPath);
+            else
             {
-                _playSoundTank = TankFile.Open(soundTankPath);
-                var voicesTankPath = Path.Combine(Path.GetDirectoryName(soundTankPath) ?? "", "Voices.dsres");
-                if (_playVoicesTank is null && File.Exists(voicesTankPath))
-                    _playVoicesTank = TankFile.Open(voicesTankPath);
-                var soundReader = new TankReader(_playSoundTank);
+                foreach (var name in new[] { "Sound1.ds2res", "Sound2.ds2res" })
+                {
+                    var p = Path.Combine(resourcesDir, name);
+                    if (File.Exists(p)) soundPaths.Add(p);
+                }
+            }
+            if (soundPaths.Count > 0)
+            {
+                var soundLabel = string.Join("+", soundPaths.Select(p => Path.GetFileName(p) ?? p));
+                _soundTanks = SoundTankSet.Open(soundLabel, soundPaths);
+                Console.WriteLine($"  audio: tanks open ({soundLabel} — {_soundTanks?.TankCount ?? 0} tank(s))");
+                foreach (var voiceName in new[] { "Voices.dsres", "Voices.ds2res" })
+                {
+                    if (_playVoicesTank is not null) break;
+                    var voicesTankPath = Path.Combine(resourcesDir, voiceName);
+                    if (File.Exists(voicesTankPath)) _playVoicesTank = TankFile.Open(voicesTankPath);
+                }
                 _audio = SiegeFX.Audio.AudioEngine.TryCreate();
                 // Phase 22-SC-MUSIC-B — share the OpenAL context with the
                 // music player. Null-tolerant: TryCreate returns null when
@@ -16062,61 +16066,67 @@ void main()
                     // pitch — same behavior as pre-xii.
                     try
                     {
-                        var (seds, sedDiags) = SiegeFX.Core.Assets.SedStore.Load(soundReader);
-                        _sedStore = seds;
-                        Console.WriteLine($"  audio: SED registry loaded — {seds.Count} descriptors");
-                        foreach (var d in sedDiags) Console.Error.WriteLine($"  sed: {d}");
+                        var merged = new Dictionary<string, SiegeFX.Core.Assets.SedDescriptor>(
+                            StringComparer.OrdinalIgnoreCase);
+                        foreach (var soundReader in _soundTanks!.Readers)
+                        {
+                            var (seds, sedDiags) = SiegeFX.Core.Assets.SedStore.Load(soundReader);
+                            foreach (var (k, v) in seds) merged[k] = v;
+                            foreach (var d in sedDiags) Console.Error.WriteLine($"  sed: {d}");
+                        }
+                        _sedStore = merged;
+                        Console.WriteLine($"  audio: SED registry loaded — {merged.Count} descriptors");
                     }
                     catch (Exception sex)
                     {
                         Console.Error.WriteLine($"  SED store load failed: {sex.Message}");
                     }
 
-                    TryRegisterSfx(soundReader, SfxZapCast,
+                    TryRegisterSfx(_soundTanks!, SfxZapCast,
                         "/sound/effects/s_e_spell_zap_cast.wav");
-                    TryRegisterSfx(soundReader, SfxDoorOpen,
+                    TryRegisterSfx(_soundTanks!, SfxDoorOpen,
                         "/sound/effects/s_e_door_standard_open.wav");
-                    TryRegisterSfx(soundReader, SfxHealingWindCast,
+                    TryRegisterSfx(_soundTanks!, SfxHealingWindCast,
                         "/sound/effects/s_e_spell_healing_wind_cast.wav");
 
                     // Phase 18b — combat-feedback library. Swings + hits ship
                     // as 4-5 wav variants each so a sustained fight doesn't
                     // sound like one .wav looping; we group them and let
                     // AudioEngine pick at random per Play() call.
-                    TryRegisterSfx(soundReader, "swing_01", "/sound/effects/s_e_swing_01.wav");
-                    TryRegisterSfx(soundReader, "swing_02", "/sound/effects/s_e_swing_02.wav");
-                    TryRegisterSfx(soundReader, "swing_03", "/sound/effects/s_e_swing_03.wav");
-                    TryRegisterSfx(soundReader, "swing_04", "/sound/effects/s_e_swing_04.wav");
+                    TryRegisterSfx(_soundTanks!, "swing_01", "/sound/effects/s_e_swing_01.wav");
+                    TryRegisterSfx(_soundTanks!, "swing_02", "/sound/effects/s_e_swing_02.wav");
+                    TryRegisterSfx(_soundTanks!, "swing_03", "/sound/effects/s_e_swing_03.wav");
+                    TryRegisterSfx(_soundTanks!, "swing_04", "/sound/effects/s_e_swing_04.wav");
                     _audio.RegisterGroup(SfxMeleeSwingGroup,
                         "swing_01", "swing_02", "swing_03", "swing_04");
 
                     // Phase 9-SC-8 — material-keyed hit cues lazy-registered on first
                     // swing-that-lands; see EnsureHitGroupRegistered. Replaces the old
                     // unconditional steelsword-only block that masqueraded as "hit_flesh_*".
-                    TryRegisterSfx(soundReader, SfxMeleeMiss, "/sound/effects/s_e_miss_melee.wav");
-                    TryRegisterSfx(soundReader, SfxLevelUp,   "/sound/effects/s_e_level_up_melee.wav");
-                    TryRegisterSfx(soundReader, SfxQuestComplete, "/sound/effects/s_e_level_up_quest.wav");
-                    TryRegisterSfx(soundReader, SfxFrontendTinyButton, "/sound/effects/s_e_frontend_tiny_button.wav");
+                    TryRegisterSfx(_soundTanks!, SfxMeleeMiss, "/sound/effects/s_e_miss_melee.wav");
+                    TryRegisterSfx(_soundTanks!, SfxLevelUp,   "/sound/effects/s_e_level_up_melee.wav");
+                    TryRegisterSfx(_soundTanks!, SfxQuestComplete, "/sound/effects/s_e_level_up_quest.wav");
+                    TryRegisterSfx(_soundTanks!, SfxFrontendTinyButton, "/sound/effects/s_e_frontend_tiny_button.wav");
 
                     // Phase 21d-2a-ix — GUI cue triplet (see Sfx const block above).
-                    TryRegisterSfx(soundReader, SfxGuiInventory, "/sound/effects/s_e_gui_inventory_sheet.wav");
+                    TryRegisterSfx(_soundTanks!, SfxGuiInventory, "/sound/effects/s_e_gui_inventory_sheet.wav");
                     // SC-GUI-CUES — refusal + spellbook cues.
-                    TryRegisterSfx(soundReader, SfxGuiInvFull, "/sound/effects/s_e_gui_inventory_full.wav");
-                    TryRegisterSfx(soundReader, SfxGuiNotEquippable, "/sound/effects/s_e_gui_inventory_not_equippable.wav");
-                    TryRegisterSfx(soundReader, SfxGuiSpellBook, "/sound/effects/s_e_gui_spell_book.wav");
+                    TryRegisterSfx(_soundTanks!, SfxGuiInvFull, "/sound/effects/s_e_gui_inventory_full.wav");
+                    TryRegisterSfx(_soundTanks!, SfxGuiNotEquippable, "/sound/effects/s_e_gui_inventory_not_equippable.wav");
+                    TryRegisterSfx(_soundTanks!, SfxGuiSpellBook, "/sound/effects/s_e_gui_spell_book.wav");
                     // SC-INV-ARRANGE — the generic backend button click.
                     // inventory.gas authors no per-button sound; DS1's
                     // s_e_gui_element_button_SED maps the standard GUI
                     // button element to s_e_gui_prompt.
-                    TryRegisterSfx(soundReader, SfxGuiPrompt, "/sound/effects/s_e_gui_prompt.wav");
-                    TryRegisterSfx(soundReader, SfxGuiPickup,    "/sound/effects/s_e_gui_pick_up.wav");
-                    TryRegisterSfx(soundReader, SfxGuiPutDownScroll, "/sound/effects/s_e_gui_put_down_scroll.wav");
-                    TryRegisterSfx(soundReader, SfxGuiOutOfMana, "/sound/effects/s_e_gui_out_of_mana.wav");
+                    TryRegisterSfx(_soundTanks!, SfxGuiPrompt, "/sound/effects/s_e_gui_prompt.wav");
+                    TryRegisterSfx(_soundTanks!, SfxGuiPickup,    "/sound/effects/s_e_gui_pick_up.wav");
+                    TryRegisterSfx(_soundTanks!, SfxGuiPutDownScroll, "/sound/effects/s_e_gui_put_down_scroll.wav");
+                    TryRegisterSfx(_soundTanks!, SfxGuiOutOfMana, "/sound/effects/s_e_gui_out_of_mana.wav");
                     // SC-CLICK-AUDIO — order-feedback cues (see consts above).
-                    TryRegisterSfx(soundReader, SfxOrderMove,     "/sound/effects/s_e_gui_order_move.wav");
-                    TryRegisterSfx(soundReader, SfxOrderAttack,   "/sound/effects/s_e_gui_order_attack.wav");
-                    TryRegisterSfx(soundReader, SfxOrderCast,     "/sound/effects/s_e_gui_order_cast.wav");
-                    TryRegisterSfx(soundReader, SfxOrderCantMove, "/sound/effects/s_e_gui_order_cant_move.wav");
+                    TryRegisterSfx(_soundTanks!, SfxOrderMove,     "/sound/effects/s_e_gui_order_move.wav");
+                    TryRegisterSfx(_soundTanks!, SfxOrderAttack,   "/sound/effects/s_e_gui_order_attack.wav");
+                    TryRegisterSfx(_soundTanks!, SfxOrderCast,     "/sound/effects/s_e_gui_order_cast.wav");
+                    TryRegisterSfx(_soundTanks!, SfxOrderCantMove, "/sound/effects/s_e_gui_order_cant_move.wav");
 
                     // Phase 9-SC-2 — death cues lazy-registered on first kill,
                     // sourced from each template's [aspect][voice][die] `*`.
@@ -16145,8 +16155,10 @@ void main()
                             foreach (var mp in mapReader.ListFiles())
                             {
                                 var t = mp.TrimStart('/');
-                                if (!t.StartsWith("world/global/moods/", StringComparison.OrdinalIgnoreCase)) continue;
-                                if (!t.EndsWith(".gas", StringComparison.OrdinalIgnoreCase)) continue;
+                                bool isGlobalMood = t.StartsWith("world/global/moods/", StringComparison.OrdinalIgnoreCase);
+                                bool isDs2MapMood = t.StartsWith("world/maps/", StringComparison.OrdinalIgnoreCase)
+                                    && t.EndsWith("/moods/moods.gas", StringComparison.OrdinalIgnoreCase);
+                                if (!isGlobalMood && !isDs2MapMood) continue;
                                 var mDoc = SiegeFX.Core.Assets.GasDocument.Load(mapReader.ExtractToMemory(mp));
                                 merged ??= new Dictionary<string, SiegeFX.Core.Assets.MoodSetting>(
                                     moods, StringComparer.OrdinalIgnoreCase);
@@ -16157,14 +16169,14 @@ void main()
                             {
                                 _moodStore = merged;
                                 foreach (var track in CollectDistinctAmbientTracks(merged))
-                                    TryRegisterSfx(soundReader, track, $"/sound/effects/{track}.wav");
+                                    TryRegisterSfx(_soundTanks!, track, $"/sound/effects/{track}.wav");
                             }
                         }
                         catch { /* no bundled moods — the stock store stands */ }
                         int regBeds = 0;
                         foreach (var track in CollectDistinctAmbientTracks(moods))
                         {
-                            if (TryRegisterSfx(soundReader, track, $"/sound/effects/{track}.wav"))
+                            if (TryRegisterSfx(_soundTanks!, track, $"/sound/effects/{track}.wav"))
                                 regBeds++;
                         }
                         Console.WriteLine($"  audio: mood store loaded — {moods.Count} moods, " +
@@ -16182,6 +16194,15 @@ void main()
                         foreach (var d in sdbDiags) Console.Error.WriteLine($"  sounddb: {d}");
                         // SC-MATERIAL-MATRIX — the 393 source:dest:event rows.
                         var (sdbMatrix, sdbMatDiags) = SiegeFX.Core.Assets.SoundDb.LoadMaterialMatrix(logicReader);
+                        if (sdbMatrix.Count == 0)
+                        {
+                            var (ds2Matrix, ds2Diags) = Ds2SoundDb.LoadMaterialMatrix(logicReader);
+                            if (ds2Matrix.Count > 0)
+                            {
+                                sdbMatrix = ds2Matrix;
+                                sdbMatDiags = ds2Diags;
+                            }
+                        }
                         _soundDbMatrix = sdbMatrix;
                         Console.WriteLine($"  audio: sounddb material matrix — {sdbMatrix.Count} rows");
                         foreach (var d in sdbMatDiags) Console.Error.WriteLine($"  sounddb: {d}");
@@ -16211,8 +16232,7 @@ void main()
         // (modded installs that strip the GUI tank still get a working scene).
         if (_textRenderer is not null)
         {
-            var font = SiegeFX.Core.Assets.BitmapFont.TryLoadByName(
-                resolver, "b_gui_fnt_12p_copperplate-light");
+            var font = SiegeFX.Core.Assets.BitmapFont.TryLoadHud(resolver, "12p");
             if (font is not null)
             {
                 _textRenderer.SetFont(font);
@@ -16224,15 +16244,10 @@ void main()
                 Console.Error.WriteLine("  !! hud font missing — overlay text disabled");
             }
             // ALPHA-2H — authored size variants (see the boot-font site).
-            foreach (var (key, name) in new[]
-            {
-                ("14p", "b_gui_fnt_14p_copperplate-light"),
-                ("16p", "b_gui_fnt_16p_copperplate-light"),
-                ("20p", "b_gui_fnt_20p_copperplate-light"),
-            })
+            foreach (var key in new[] { "14p", "16p", "20p" })
             {
                 if (_textRenderer.HasFontVariant(key)) continue;
-                var vf = SiegeFX.Core.Assets.BitmapFont.TryLoadByName(resolver, name);
+                var vf = SiegeFX.Core.Assets.BitmapFont.TryLoadHud(resolver, key);
                 if (vf is not null) _textRenderer.AddFontVariant(key, vf);
             }
         }
@@ -25051,11 +25066,10 @@ void main()
 
         string wav = sed is not null && sed.SoundEffectFile.Length > 0 ? sed.SoundEffectFile : key;
         string? clip = null;
-        if (_playSoundTank is not null)
+        if (_soundTanks is not null)
         {
-            var reader = new SiegeFX.Core.Tank.TankReader(_playSoundTank);
             var wavPath = $"/sound/effects/{wav}.wav";
-            if (TryRegisterSfx(reader, wav, wavPath)) clip = wav;
+            if (TryRegisterSfx(_soundTanks, wav, wavPath)) clip = wav;
         }
         if (clip is null)
             Console.Error.WriteLine($"  emitter: sample '{sample}' → wav '{wav}' failed to register");
@@ -38310,21 +38324,24 @@ void main()
         }
         if (string.Equals(_currentMusicTrack, trackBasename, StringComparison.OrdinalIgnoreCase))
             return; // already playing this track
-        if (_playSoundTank is null) return;
+        if (_soundTanks is null) return;
         var path = $"/sound/music/s_m_{trackBasename}.mp3";
-        var reader = new SiegeFX.Core.Tank.TankReader(_playSoundTank);
-        if (!reader.TryGetFile(path, out _))
+        if (!_soundTanks.TryGetFile(path, out var actualPath))
         {
-            Console.Error.WriteLine($"  music: track '{path}' not in Sound.dsres");
-            return;
+            path = $"/sound/music/s_mu_{trackBasename}.mp3";
+            if (!_soundTanks.TryGetFile(path, out actualPath))
+            {
+                Console.Error.WriteLine($"  music: track '{path}' not in {_soundTanks.Label}");
+                return;
+            }
         }
         try
         {
-            var bytes = reader.ExtractToMemory(path);
+            _soundTanks.TryExtract(actualPath, out _, out var bytes);
             if (_music.Play(bytes))
             {
                 _currentMusicTrack = trackBasename;
-                Console.WriteLine($"  music: playing {path} ({bytes.Length:N0} bytes)");
+                Console.WriteLine($"  music: playing {actualPath} ({bytes.Length:N0} bytes)");
             }
         }
         catch (Exception ex)
@@ -38356,9 +38373,8 @@ void main()
         if (cue.EndsWith("_SED", StringComparison.OrdinalIgnoreCase))
             cue = cue.Substring(0, cue.Length - 4);
         if (cue.Length == 0) return false;
-        if (_registeredDeathCues.Add(cue) && _playSoundTank is not null)
+        if (_registeredDeathCues.Add(cue) && _soundTanks is not null)
         {
-            var reader = new SiegeFX.Core.Tank.TankReader(_playSoundTank);
             // SC-ENEMY-AUDIO-AUDIT cross-alias fold: 17 SED entries in
             // Sound.dsres ship a `sound_effect_file` that differs from the
             // SED key (e.g. s_e_call_googore_SED points at the actual wav
@@ -38385,17 +38401,15 @@ void main()
             // whose wavs aren't shipped (rare; boss-scripted variants).
             // Probe-before-register skips silently instead of logging
             // "missing in Sound.dsres" on every first fire.
-            if (reader.TryGetFile(path, out _))
+            if (_soundTanks.TryExtract(path, out _, out var bytes))
             {
-                // Register against the clip-id (cue) but with the resolved
-                // wav path. Don't use TryRegisterSfx's internal SED lookup
+                // Register against the clip-id (cue) with the resolved wav
+                // bytes. Don't use TryRegisterSfx's internal SED lookup
                 // because it derives basename from the tank path, which
                 // for cross-aliased SEDs points at the destination wav
                 // (e.g. s_e_call_worm) instead of the SED key
                 // (s_e_call_googore) the rate is keyed on. Apply pitch
                 // range directly from the SED descriptor we already have.
-                if (!reader.TryGetFile(path, out _)) return false;
-                var bytes = reader.ExtractToMemory(path);
                 if (_audio.RegisterClip(cue, bytes))
                 {
                     _availableVoiceCues.Add(cue);
@@ -39042,8 +39056,7 @@ void main()
         var groupId = SfxMeleeHitGroupPrefix + material;
         if (!_registeredHitGroups.Contains(groupId))
         {
-            if (_playSoundTank is null) { _audio.PlayAt(SfxMeleeMiss, worldPos); return; }
-            var reader = new SiegeFX.Core.Tank.TankReader(_playSoundTank);
+            if (_soundTanks is null) { _audio.PlayAt(SfxMeleeMiss, worldPos); return; }
             var registered = new List<string>();
             for (int i = 1; i <= 5; i++)
             {
@@ -39054,8 +39067,8 @@ void main()
                 // missing for steeledge etc.). TryRegisterSfx would log each
                 // miss loudly, which looks like a bug when it's by-design
                 // probing. Skip silently when the file isn't shipped.
-                if (!reader.TryGetFile(path, out _)) continue;
-                if (TryRegisterSfx(reader, clipId, path)) registered.Add(clipId);
+                if (!_soundTanks.TryGetFile(path, out _)) continue;
+                if (TryRegisterSfx(_soundTanks, clipId, path)) registered.Add(clipId);
             }
             if (registered.Count == 0 && !string.Equals(material, "steelsword", StringComparison.OrdinalIgnoreCase))
             {
@@ -39075,18 +39088,17 @@ void main()
     /// it to the audio engine. One-time call at LoadPlayActors. Logs and
     /// keeps going on failure so a missing/corrupt asset doesn't tank the
     /// scene load.</summary>
-    private bool TryRegisterSfx(SiegeFX.Core.Tank.TankReader reader,
+    private bool TryRegisterSfx(SoundTankSet sound,
                                 string clipId, string tankPath)
     {
         if (_audio is null) return false;
         try
         {
-            if (!reader.TryGetFile(tankPath, out _))
+            if (!sound.TryExtract(tankPath, out var actualPath, out var bytes))
             {
-                Console.Error.WriteLine($"  audio: '{tankPath}' missing in Sound.dsres");
+                Console.Error.WriteLine($"  audio: '{tankPath}' missing in {sound.Label}");
                 return false;
             }
-            var bytes = reader.ExtractToMemory(tankPath);
             if (_audio.RegisterClip(clipId, bytes))
             {
                 // Phase 21d-2a-xii — apply DS1 SED playback range if one
@@ -39104,7 +39116,7 @@ void main()
                         _audio.RegisterPitch(clipId, sed.MinPlaybackRate, sed.MaxPlaybackRate);
                     }
                 }
-                Console.WriteLine($"  audio: '{clipId}' ← {tankPath} ({bytes.Length} B)");
+                Console.WriteLine($"  audio: '{clipId}' ← {actualPath} ({bytes.Length} B)");
                 return true;
             }
             return false;
@@ -39136,22 +39148,21 @@ void main()
             return cached;
         string clip = ResolveCastSoundClipName(spell);
         string final;
-        if (string.IsNullOrEmpty(clip) || _playSoundTank is null)
+        if (string.IsNullOrEmpty(clip) || _soundTanks is null)
         {
             final = SfxZapCast;
         }
         else
         {
-            var reader = new SiegeFX.Core.Tank.TankReader(_playSoundTank);
             var wavPath = $"/sound/effects/{clip}.wav";
-            if (reader.TryGetFile(wavPath, out _))
+            if (_soundTanks.TryGetFile(wavPath, out _))
             {
                 // wav exists. Register the clip. Note: AudioEngine.RegisterClip
                 // is NOT cheap on duplicate ids — it re-decodes + re-uploads
                 // the WAV every call (see AudioEngine.cs ~line 139). The cache
                 // we set just below ensures each spell hits TryRegisterSfx at
                 // most once per launch session, so the redundancy never runs.
-                TryRegisterSfx(reader, clip, wavPath);
+                TryRegisterSfx(_soundTanks, clip, wavPath);
                 final = clip;
             }
             else
@@ -39415,7 +39426,9 @@ void main()
     private void PlayMusicTrackBasename(string trackWithMaybePrefix)
     {
         var basename = trackWithMaybePrefix;
-        if (basename.StartsWith("s_m_", StringComparison.OrdinalIgnoreCase))
+        if (basename.StartsWith("s_mu_", StringComparison.OrdinalIgnoreCase))
+            basename = basename.Substring(5);
+        else if (basename.StartsWith("s_m_", StringComparison.OrdinalIgnoreCase))
             basename = basename.Substring(4);
         // Defensive .mp3 suffix strip — most moods author bare names but
         // a small number ship `standard_track = "s_m_Foo.mp3"` with the
@@ -46732,7 +46745,7 @@ void main()
         // are owned by it but live in the engine's OpenAL context.
         _music?.Dispose();
         _audio?.Dispose();
-        _playSoundTank?.Dispose();
+        _soundTanks?.Dispose();
         _playMapTank?.Dispose();
         _playLogicTank?.Dispose();
         _playObjectsTank?.Dispose();

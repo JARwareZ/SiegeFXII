@@ -5,6 +5,30 @@ namespace SiegeFX.Tests;
 public class DsInstallLocatorTests
 {
     [Fact]
+    public void LocatorDistinguishesDs1AndDs2Installs()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"siegefx-ds2-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "Resources"));
+            File.WriteAllBytes(Path.Combine(root, "Resources", "Logic.ds2res"), [0]);
+            Assert.True(DsInstallLocator.IsDs2Install(root));
+            Assert.True(DsInstallLocator.IsInstall(root));
+            Assert.EndsWith("ds2path.txt", DsInstallLocator.UserDs2PathFile);
+
+            var ds1Only = Path.Combine(root, "ds1");
+            Directory.CreateDirectory(Path.Combine(ds1Only, "Resources"));
+            File.WriteAllBytes(Path.Combine(ds1Only, "Resources", "Logic.dsres"), [0]);
+            Assert.False(DsInstallLocator.IsDs2Install(ds1Only));
+            Assert.True(DsInstallLocator.IsInstall(ds1Only));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void FindTanksFindsDs1AndDs2Tanks()
     {
         var root = Path.Combine(Path.GetTempPath(), $"siegefx-install-{Guid.NewGuid():N}");

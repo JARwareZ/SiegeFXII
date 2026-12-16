@@ -329,19 +329,33 @@ else if (args.Length >= 1 && args[0] == "--skrit-anim")
 }
 else if (args.Length == 0)
 {
-    // Phase 24-MAINMENU step 1+2 — no-args = boot to main menu.
-    // Resolve a DS1 install: env var SIEGEFX_DS1 wins, then probe the
-    // common GOG / Steam / retail-DVD paths. If nothing resolves, the
-    // user gets a friendly hint instead of a silent black window.
+    // Phase 24-MAINMENU step 1+2 — no-args = boot to main menu (DS1) or the
+    // DS2 entry region. Explicit env wins (DS1 then DS2); auto-detection
+    // keeps DS1 first, then falls back to a DS2-only install.
     bootMode = true;
-    ds1Resources = ResolveDs1Resources();
-    if (ds1Resources is not null) ConfigureOverlayTanks(ds1Resources);
-    // ALPHA-PACKAGING — tank byte-size integrity check (warn-only). Known-
-    // good sizes are the GOG 1.11 set; Steam/disc editions may differ and
-    // still work, but a truncated download or a modded tank is the #1
-    // "engine acts weird" cause a tester can self-diagnose from this line.
+    var ds1Env = Environment.GetEnvironmentVariable("SIEGEFX_DS1");
+    var ds2Env = Environment.GetEnvironmentVariable("SIEGEFX_DS2");
+    string? ds2Resources = null;
+    if (!string.IsNullOrEmpty(ds1Env))
+    {
+        ds1Resources = ResolveDs1Resources();
+    }
+    else if (!string.IsNullOrEmpty(ds2Env))
+    {
+        ds2Resources = ResolveDs2Resources();
+    }
+    else
+    {
+        ds1Resources = ResolveDs1Resources();
+        if (ds1Resources is null) ds2Resources = ResolveDs2Resources();
+    }
     if (ds1Resources is not null)
     {
+        ConfigureOverlayTanks(ds1Resources);
+        // ALPHA-PACKAGING — tank byte-size integrity check (warn-only). Known-
+        // good sizes are the GOG 1.11 set; Steam/disc editions may differ and
+        // still work, but a truncated download or a modded tank is the #1
+        // "engine acts weird" cause a tester can self-diagnose from this line.
         var known = new (string Name, long Size)[]
         {
             ("Logic.dsres",   4_206_896),
@@ -360,7 +374,42 @@ else if (args.Length == 0)
                                   $"(known-good GOG: {size:N0}) — other editions/mods may work but are untested");
         }
     }
-    if (ds1Resources is null)
+    else if (ds2Resources is not null)
+    {
+        // DS2 ships a different frontend scene/mesh set, so the DS1-shaped
+        // FrontendScene cannot render from DS2 tanks. Boot functionally:
+        // resolve + validate the DS2 tanks and launch the tutorial beach.
+        ConfigureOverlayTanks(ds2Resources);
+        var root = System.IO.Path.GetDirectoryName(ds2Resources.TrimEnd('\\', '/')) ?? ds2Resources;
+        var mapPath = System.IO.Path.Combine(root, "Maps", "World.ds2map");
+        var terrainPath = System.IO.Path.Combine(ds2Resources, "Terrain.ds2res");
+        var logicPath = System.IO.Path.Combine(ds2Resources, "Logic.ds2res");
+        var objectsPath = System.IO.Path.Combine(ds2Resources, "Objects.ds2res");
+        var missing = new[] { mapPath, terrainPath, logicPath, objectsPath }
+            .FirstOrDefault(p => !System.IO.File.Exists(p));
+        if (missing is not null)
+        {
+            var err = $"[ds2] boot: required tank missing: {missing}";
+            Console.Error.WriteLine(err);
+            try { System.IO.File.WriteAllText(crashLogPath, err + Environment.NewLine); } catch { }
+            return 1;
+        }
+        const string entryRegion = "/world/maps/ds2_world/regions/a0_01_01_tutbeach";
+        Console.WriteLine($"[ds2] boot: install='{root}' resources='{ds2Resources}'");
+        Console.WriteLine("[ds2] boot: tanks Logic.ds2res, Objects.ds2res, Terrain.ds2res, World.ds2map ready");
+        Console.WriteLine($"[ds2] boot: DS1 frontend scene unavailable on DS2 data; launching entry region {entryRegion}");
+        bootMode = false;
+        regionMap = mapPath;
+        regionTerrain = terrainPath;
+        playLogic = logicPath;
+        playObjects = objectsPath;
+        regionPath = entryRegion;
+    }
+    else if (!string.IsNullOrEmpty(ds1Env) || !string.IsNullOrEmpty(ds2Env))
+    {
+        return 1; // Resolve* already printed the failing env var.
+    }
+    else
     {
         // Persist the failure to siegefx_crash.log too — the .exe is
         // typically double-launched without a console attached, so stderr
@@ -369,13 +418,15 @@ else if (args.Length == 0)
         msg.AppendLine("siegefx: couldn't find a Dungeon Siege install. Tried:");
         int tried = 0;
         foreach (var p in CandidateDs1Paths()) { msg.AppendLine($"   {p}"); tried++; }
+        foreach (var p in CandidateDs2Paths()) { msg.AppendLine($"   {p}"); tried++; }
         if (tried == 0)
             msg.AppendLine("   (nothing: no path file, environment variable, store or launcher location)");
-        msg.AppendLine("Fix: create a file named ds1path.txt NEXT TO the SiegeFX program, or");
-        msg.AppendLine($"at {SiegeFX.Core.IO.DsInstallLocator.UserPathFile}, whose first line is");
+        msg.AppendLine("Fix: create a file named ds1path.txt or ds2path.txt NEXT TO the SiegeFX program, or");
+        msg.AppendLine($"at {SiegeFX.Core.IO.DsInstallLocator.UserPathFile} or");
+        msg.AppendLine($"{SiegeFX.Core.IO.DsInstallLocator.UserDs2PathFile}, whose first line is");
         msg.AppendLine("your Dungeon Siege install path (the folder containing");
-        msg.AppendLine($"Resources{System.IO.Path.DirectorySeparatorChar}Logic.dsres), then re-launch.");
-        msg.AppendLine("(The SIEGEFX_DS1 environment variable also works.)");
+        msg.AppendLine($"Resources{System.IO.Path.DirectorySeparatorChar}Logic.dsres or Logic.ds2res), then re-launch.");
+        msg.AppendLine("(The SIEGEFX_DS1 / SIEGEFX_DS2 environment variables also work.)");
         Console.Error.Write(msg.ToString());
         try { System.IO.File.WriteAllText(crashLogPath, msg.ToString()); } catch { }
         return 1;
@@ -392,6 +443,7 @@ else
 // Resources folder), then each platform's store and launcher locations; see
 // SiegeFX.Core.IO.DsInstallLocator (shared with SiegeSmith).
 static IEnumerable<string> CandidateDs1Paths() => SiegeFX.Core.IO.DsInstallLocator.Candidates();
+static IEnumerable<string> CandidateDs2Paths() => SiegeFX.Core.IO.DsInstallLocator.Ds2Candidates();
 
 // Language / patch / user tanks (fan translations) shadow the factory tanks,
 // as in DS1. SIEGEFX_NO_OVERLAYS=1 plays the install without them.
@@ -440,6 +492,35 @@ static string? ResolveDs1Resources()
         if (System.IO.File.Exists(System.IO.Path.Combine(withResources, "Logic.dsres")))
             return withResources;
         if (System.IO.File.Exists(System.IO.Path.Combine(root, "Logic.dsres")))
+            return root;
+        return null;
+    }
+}
+
+static string? ResolveDs2Resources()
+{
+    var env = Environment.GetEnvironmentVariable("SIEGEFX_DS2");
+    if (!string.IsNullOrEmpty(env))
+    {
+        var resolved = TryResolveDs2One(env);
+        if (resolved is not null) return resolved;
+        Console.Error.WriteLine($"siegefx: SIEGEFX_DS2='{env}' set but no Logic.ds2res found there.");
+        return null;
+    }
+    foreach (var root in CandidateDs2Paths())
+    {
+        var resolved = TryResolveDs2One(root);
+        if (resolved is not null) return resolved;
+    }
+    return null;
+
+    static string? TryResolveDs2One(string root)
+    {
+        if (string.IsNullOrEmpty(root)) return null;
+        var withResources = System.IO.Path.Combine(root, "Resources");
+        if (System.IO.File.Exists(System.IO.Path.Combine(withResources, "Logic.ds2res")))
+            return withResources;
+        if (System.IO.File.Exists(System.IO.Path.Combine(root, "Logic.ds2res")))
             return root;
         return null;
     }

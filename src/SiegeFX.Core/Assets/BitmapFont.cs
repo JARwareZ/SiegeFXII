@@ -50,7 +50,54 @@ public sealed class BitmapFont
 
     /// <summary>Build a font from a parsed <c>fonts.gas</c> entry plus its atlas.
     /// <paramref name="atlasBytes"/> is the raw .raw file contents.</summary>
-    /// <summary>Resolve a font by its DS1 name (e.g. <c>b_gui_fnt_12p_copperplate-light</c>)
+    /// <summary>HUD font candidates per logical size, in preference order.
+    /// DS1 ships the copperplate-light family in Logic/Objects .dsres; DS2
+    /// ships its own families (slyph/ringbearer/village) in
+    /// /ui/fonts/fonts.gas with atlases in Objects.ds2res. DS1 names come
+    /// first so DS1 metrics and look stay unchanged.</summary>
+    public static readonly IReadOnlyDictionary<string, string[]> HudFontCandidates =
+        new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["12p"] = new[]
+            {
+                "b_gui_fnt_12p_copperplate-light",
+                "b_gui_fnt_12p_slyph-white",
+                "b_gui_fnt_12p_ringbearer-gold",
+            },
+            ["14p"] = new[]
+            {
+                "b_gui_fnt_14p_copperplate-light",
+                "b_gui_fnt_14p_village-gold",
+            },
+            ["16p"] = new[]
+            {
+                "b_gui_fnt_16p_copperplate-light",
+                "b_gui_fnt_16p_ringbearer-gold",
+                "b_gui_fnt_16p_slyph-white",
+            },
+            ["20p"] = new[]
+            {
+                "b_gui_fnt_20p_copperplate-light",
+                "b_gui_fnt_22p_ringbearer-gold",
+            },
+        };
+
+    /// <summary>Resolve a HUD font role (<c>12p</c>, <c>14p</c>, <c>16p</c>,
+    /// <c>20p</c>) against the indexed tanks, trying the DS1 name first and
+    /// DS2-equivalent families after. Returns null only when no candidate's
+    /// fonts.gas entry or atlas is present in any indexed tank.</summary>
+    public static BitmapFont? TryLoadHud(AssetResolver resolver, string sizeKey)
+    {
+        if (!HudFontCandidates.TryGetValue(sizeKey, out var names)) return null;
+        foreach (var name in names)
+        {
+            var font = TryLoadByName(resolver, name);
+            if (font is not null) return font;
+        }
+        return null;
+    }
+
+    /// <summary>Resolve a font by its DS1/DS2 name (e.g. <c>b_gui_fnt_12p_copperplate-light</c>)
     /// from an <see cref="AssetResolver"/>. Reads <c>/ui/fonts/fonts.gas</c> for height +
     /// startrange + endrange, then loads the matching <c>.raw</c> atlas. Returns null if
     /// the font entry or atlas is missing in any indexed tank.</summary>
