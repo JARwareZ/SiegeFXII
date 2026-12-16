@@ -127,6 +127,7 @@ public sealed class PrsAnimation
         KeyList? rootKeys = null;
         var boneKeys = new KeyList?[numBones];
         var tracerCount = 0;
+        IReadOnlyList<PrsTracer> tracers = Array.Empty<PrsTracer>();
         var infoStrings = new List<string>();
 
         while (true)
@@ -159,20 +160,28 @@ public sealed class PrsAnimation
 
                 case TagTrcr:
                 {
-                    // Tracer data — weapon-trail / ammo-hook info. The internal layout isn't
-                    // public (PRSImport.ms bails with "oh no, tracers!") and the runtime
-                    // skinning path doesn't render trails, so we just need to step past it.
-                    // Strategy: read the (version, count) header, then resync to the next
-                    // valid chunk via 4-byte-aligned tag scan with a post-tag plausibility
-                    // check. The payload is float-heavy and the four follow-up tags are
-                    // narrow ASCII u32s, so a false-positive match inside the payload is
-                    // vanishingly unlikely. The canary case is fb stance-1 attack
-                    // (a_c_gah_fb_fs1_at.prs): TRCR ver=3 count=81, 3896-byte payload, then
-                    // RKEY/KLST/AEND. Without this resync the loader fell through to stance-0
-                    // (unarmed punch) when the player equipped a dagger.
-                    _ = r.ReadU32(); // chunk version
-                    tracerCount = (int)r.ReadU32();
+                    // Tracer data — weapon-trail samples. v3 (DS1/DS2-v3): 8-byte
+                    // (start,end) header then N samples with N=count. v5 (DS2):
+                    // chunk count is the number of tracer blocks, each a 48-byte
+                    // header (start at +4, end at +8, N at +44) followed by N
+                    // samples; N = (end-start)*240+1. Each sample set is a
+                    // struct-of-arrays: N row-major 3x3 rotations (36 bytes each,
+                    // orthonormal det +1) then N positions (12 bytes each). Any
+                    // layout/sample that fails validation falls back to the old
+                    // 4-byte-aligned tag resync below (canary: fb stance-1
+                    // a_c_gah_fb_fs1_at.prs TRCR ver=3 count=81, 3896 bytes).
+                    var trcrVersion = r.ReadU32();
+                    var rawCount = (int)r.ReadU32();
                     int payloadStart = r.Position;
+                    if (TryReadTracers(r.Data, payloadStart, trcrVersion, rawCount, numBones,
+                            out var parsedTracers, out int payloadEnd))
+                    {
+                        tracers = parsedTracers;
+                        tracerCount = parsedTracers.Count;
+                        r.Position = payloadEnd;
+                        break;
+                    }
+                    tracerCount = rawCount;
                     int found = -1;
                     for (int p = payloadStart; p + 8 <= r.Length; p += 4)
                     {
@@ -225,8 +234,7 @@ public sealed class PrsAnimation
         }
 
         return new PrsAnimation(animVersion, numBones, animLength, rootTravel,
-            boneNames, notes, rootKeys, boneKeys, tracerCount,
-            Array.Empty<PrsTracer>(), infoStrings);
+            boneNames, notes, rootKeys, boneKeys, tracerCount, tracers, infoStrings);
     }
 
     private static KeyList ReadKeyList(Reader r)
@@ -281,6 +289,112 @@ public sealed class PrsAnimation
         var s = System.Text.Encoding.ASCII.GetString(r.Data, start, r.Position - start);
         r.Position++; // skip the null
         return s;
+    }
+
+
+    private static bool TryReadTracers(byte[] data, int payloadStart, uint version,
+        int rawCount, int numBones, out IReadOnlyList<PrsTracer> tracers, out int payloadEnd)
+    {
+        tracers = Array.Empty<PrsTracer>();
+        payloadEnd = payloadStart;
+        if (rawCount <= 0 || rawCount > 1_000_000) return false;
+        var result = new List<PrsTracer>();
+        var pos = payloadStart;
+        if (version == 3)
+        {
+            if (pos + 8 > data.Length) return false;
+            var start = BitConverter.ToSingle(data, pos);
+            var end = BitConverter.ToSingle(data, pos + 4);
+            if (!ValidTracerTimes(start, end, rawCount)) return false;
+            var rotations = pos + 8;
+            var positions = rotations + rawCount * 36;
+            pos = positions + rawCount * 12;
+            if (pos > data.Length || !IsChunkBoundary(data, pos, numBones)) return false;
+            if (!TryReadTracerSamples(data, rotations, positions, rawCount, out var samples)) return false;
+            result.Add(new PrsTracer(start, end, samples));
+        }
+        else if (version == 5)
+        {
+            for (var b = 0; b < rawCount; b++)
+            {
+                if (pos + 48 > data.Length) return false;
+                var start = BitConverter.ToSingle(data, pos + 4);
+                var end = BitConverter.ToSingle(data, pos + 8);
+                var nRaw = BitConverter.ToUInt32(data, pos + 44);
+                if (nRaw == 0 || nRaw > 1_000_000) return false;
+                var n = (int)nRaw;
+                if (!ValidTracerTimes(start, end, n)) return false;
+                var rotations = pos + 48;
+                var positions = rotations + n * 36;
+                pos = positions + n * 12;
+                if (pos > data.Length) return false;
+                if (!TryReadTracerSamples(data, rotations, positions, n, out var samples)) return false;
+                result.Add(new PrsTracer(start, end, samples));
+            }
+            if (!IsChunkBoundary(data, pos, numBones)) return false;
+        }
+        else return false;
+        payloadEnd = pos;
+        tracers = result;
+        return true;
+    }
+
+    private static bool ValidTracerTimes(float start, float end, int n)
+    {
+        if (!float.IsFinite(start) || !float.IsFinite(end) || n <= 0) return false;
+        var expected = (end - start) * PrsTracer.SampleRateHz + 1f;
+        return MathF.Abs(expected - n) <= 0.05f;
+    }
+
+    private static bool IsChunkBoundary(byte[] data, int pos, int numBones)
+    {
+        if (pos + 4 > data.Length) return false;
+        var tag = BitConverter.ToUInt32(data, pos);
+        if (tag == TagAend) return true;
+        if (tag != TagRkey && tag != TagKlst) return false;
+        if (pos + 8 > data.Length || BitConverter.ToUInt32(data, pos + 4) > 16) return false;
+        if (tag == TagKlst)
+            return pos + 12 <= data.Length && BitConverter.ToUInt32(data, pos + 8) < (uint)numBones;
+        return true;
+    }
+
+    private static bool TryReadTracerSamples(byte[] data, int rotationsStart, int positionsStart,
+        int n, out List<PrsTracerSample> samples)
+    {
+        samples = new List<PrsTracerSample>(n);
+        for (var i = 0; i < n; i++)
+        {
+            var r = rotationsStart + i * 36;
+            float m0 = BitConverter.ToSingle(data, r), m1 = BitConverter.ToSingle(data, r + 4),
+                m2 = BitConverter.ToSingle(data, r + 8), m3 = BitConverter.ToSingle(data, r + 12),
+                m4 = BitConverter.ToSingle(data, r + 16), m5 = BitConverter.ToSingle(data, r + 20),
+                m6 = BitConverter.ToSingle(data, r + 24), m7 = BitConverter.ToSingle(data, r + 28),
+                m8 = BitConverter.ToSingle(data, r + 32);
+            if (!IsRotation3x3(m0, m1, m2, m3, m4, m5, m6, m7, m8)) return false;
+            var p = positionsStart + i * 12;
+            float px = BitConverter.ToSingle(data, p), py = BitConverter.ToSingle(data, p + 4),
+                pz = BitConverter.ToSingle(data, p + 8);
+            if (!float.IsFinite(px) || !float.IsFinite(py) || !float.IsFinite(pz)) return false;
+            var rotation = new Matrix4x4(m0, m1, m2, 0, m3, m4, m5, 0, m6, m7, m8, 0, 0, 0, 0, 1);
+            samples.Add(new PrsTracerSample(rotation, new Vector3(px, py, pz)));
+        }
+        return true;
+    }
+
+    private static bool IsRotation3x3(float a0, float a1, float a2, float b0, float b1, float b2,
+        float c0, float c1, float c2)
+    {
+        const float tol = 1e-2f;
+        var n0 = a0 * a0 + a1 * a1 + a2 * a2;
+        var n1 = b0 * b0 + b1 * b1 + b2 * b2;
+        var n2 = c0 * c0 + c1 * c1 + c2 * c2;
+        if (MathF.Abs(n0 - 1) > tol || MathF.Abs(n1 - 1) > tol || MathF.Abs(n2 - 1) > tol) return false;
+        var d01 = a0 * b0 + a1 * b1 + a2 * b2;
+        var d02 = a0 * c0 + a1 * c1 + a2 * c2;
+        var d12 = b0 * c0 + b1 * c1 + b2 * c2;
+        if (MathF.Abs(d01) > tol || MathF.Abs(d02) > tol || MathF.Abs(d12) > tol) return false;
+        var det = a0 * (b1 * c2 - b2 * c1) - a1 * (b0 * c2 - b2 * c0) + a2 * (b0 * c1 - b1 * c0);
+        return det > 0.9f;
     }
 
     public readonly record struct NoteEvent(float Time, uint Token);
