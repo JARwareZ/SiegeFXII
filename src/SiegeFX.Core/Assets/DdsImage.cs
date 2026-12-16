@@ -19,7 +19,7 @@ public enum DdsFormat
 /// DirectDraw Surface (.dds) texture, the format Dungeon Siege II uses for
 /// nearly all of its art in place of DS1's .raw files. Loads and validates the
 /// 128-byte header for DXT-compressed and uncompressed 8/24/32-bit pixel
-/// formats.
+/// formats, including 3D volumes (decoded one Z slice at a time).
 /// </summary>
 public sealed class DdsImage
 {
@@ -30,9 +30,13 @@ public sealed class DdsImage
     const uint DdpfAlphaPixels = 0x1;
     const uint DdpfRgb = 0x40;
     const uint DdpfLuminance = 0x20000;
+    const uint DdsdVolume = 0x200000;
 
     public int Width { get; }
     public int Height { get; }
+    /// <summary>Z depth of a volume texture; 1 for ordinary 2D DDS files.</summary>
+    public int Depth { get; }
+    public bool IsVolume { get; }
     public DdsFormat Format { get; }
     public int MipCount { get; }
     /// <summary>On-disk FourCC; empty for uncompressed pixel formats.</summary>
@@ -41,11 +45,13 @@ public sealed class DdsImage
 
     readonly uint _rMask, _gMask, _bMask, _aMask;
 
-    DdsImage(int width, int height, DdsFormat format, int mipCount,
+    DdsImage(int width, int height, int depth, bool isVolume, DdsFormat format, int mipCount,
              string fourCC, byte[] data, uint rMask, uint gMask, uint bMask, uint aMask)
     {
         Width = width;
         Height = height;
+        Depth = depth;
+        IsVolume = isVolume;
         Format = format;
         MipCount = mipCount;
         FourCC = fourCC;
@@ -82,6 +88,13 @@ public sealed class DdsImage
         int mipCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(28));
         if (mipCount == 0) mipCount = 1;
 
+        int rawDepth = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(24));
+        uint caps2 = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(112));
+        bool isVolume = (caps2 & DdsdVolume) != 0 || rawDepth > 1;
+        if (isVolume && (rawDepth <= 0 || rawDepth > MaxDimension))
+            throw new InvalidDataException($"DDS volume depth out of range: {rawDepth}");
+        int depth = isVolume ? rawDepth : 1;
+
         int pfSize = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(76));
         uint pfFlags = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(80));
         if (pfSize != 32)
@@ -92,6 +105,8 @@ public sealed class DdsImage
         uint rMask = 0, gMask = 0, bMask = 0, aMask = 0;
         if ((pfFlags & DdpfFourCc) != 0)
         {
+            if (isVolume)
+                throw new InvalidDataException("DDS compressed volume textures are unsupported");
             fourCC = Encoding.ASCII.GetString(data, 84, 4);
             format = fourCC switch
             {
@@ -111,7 +126,7 @@ public sealed class DdsImage
             format = ClassifyUncompressed(pfFlags, bitsPerPixel, rMask, gMask, bMask, aMask);
         }
 
-        var image = new DdsImage(width, height, format, mipCount,
+        var image = new DdsImage(width, height, depth, isVolume, format, mipCount,
             fourCC, data, rMask, gMask, bMask, aMask);
         image.ValidateTopMip();
         return image;
@@ -151,7 +166,7 @@ public sealed class DdsImage
         if (IsUncompressed(Format))
         {
             int bpp = Format switch { DdsFormat.Luminance8 => 1, DdsFormat.Rgb8 => 3, _ => 4 };
-            need = HeaderSize + (long)Width * Height * bpp;
+            need = HeaderSize + (long)Width * Height * Depth * bpp;
         }
         else
         {
@@ -164,11 +179,19 @@ public sealed class DdsImage
                 $"DDS pixel data truncated: need {need} bytes, have {Data.Length}");
     }
 
-    /// <summary>Decodes the top mip into top-down RGBA (four bytes per pixel).</summary>
-    public byte[] GetRgba()
+    /// <summary>Decodes the top mip into top-down RGBA (four bytes per pixel).
+    /// For a volume texture this is slice 0; pass a <paramref name="slice"/> to
+    /// <see cref="GetRgba(int)"/> to decode another Z slice.</summary>
+    public byte[] GetRgba() => GetRgba(0);
+
+    /// <summary>Decodes one Z slice of the top mip into top-down RGBA.
+    /// Non-volume textures only have slice 0.</summary>
+    public byte[] GetRgba(int slice)
     {
+        if (slice < 0 || slice >= Depth)
+            throw new ArgumentOutOfRangeException(nameof(slice), $"DDS slice {slice} out of range (depth={Depth})");
         if (IsUncompressed(Format))
-            return DecodeUncompressedSlice();
+            return DecodeUncompressedSlice(slice);
 
         int blocksX = (Width + 3) / 4;
         int blocksY = (Height + 3) / 4;
@@ -187,12 +210,12 @@ public sealed class DdsImage
         return rgba;
     }
 
-    byte[] DecodeUncompressedSlice()
+    byte[] DecodeUncompressedSlice(int slice)
     {
         int bpp = Format switch { DdsFormat.Luminance8 => 1, DdsFormat.Rgb8 => 3, _ => 4 };
         int pixels = Width * Height;
         var rgba = new byte[pixels * 4];
-        int offset = HeaderSize;
+        int offset = HeaderSize + slice * pixels * bpp;
         if (Format == DdsFormat.Luminance8)
         {
             for (int i = 0; i < pixels; i++, offset++)

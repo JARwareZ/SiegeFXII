@@ -101,4 +101,65 @@ public class DdsImageTests
         Assert.Equal(new byte[] { 0, 0, 255, 255 }, raw.Pixels[^4..]);
         Assert.Equal(raw.Pixels, DdsImage.Load(dds).ToRawImage().Pixels);
     }
+
+    static byte[] UncompressedHeader(uint flags, uint bits, uint r, uint g, uint b, uint a,
+                                     int width = 2, int height = 2, int depth = 0, uint caps2 = 0)
+    {
+        var h = Header(width: width, height: height, payload: 0);
+        Encoding.ASCII.GetBytes("\0\0\0\0", h.AsSpan(84, 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(24), (uint)depth);
+        BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(80), flags);
+        BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(88), bits);
+        BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(92), r);
+        BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(96), g);
+        BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(100), b);
+        BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(104), a);
+        BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(112), caps2);
+        return h;
+    }
+
+    static byte[] WithPayload(byte[] header, byte[] payload) => [.. header, .. payload];
+
+    [Fact]
+    public void DecodesUncompressedLuminanceRgbAndRgba()
+    {
+        var lum = WithPayload(UncompressedHeader(0x20000, 8, 0xFF, 0, 0, 0), [0, 85, 170, 255]);
+        var limg = DdsImage.Load(lum);
+        Assert.Equal(DdsFormat.Luminance8, limg.Format);
+        Assert.Equal("", limg.FourCC);
+        var lrgba = limg.GetRgba();
+        Assert.Equal(new byte[] { 0, 0, 0, 255, 85, 85, 85, 255, 170, 170, 170, 255, 255, 255, 255, 255 }, lrgba);
+
+        var rgbH = UncompressedHeader(0x40, 24, 0xFF0000, 0xFF00, 0xFF, 0, width: 2, height: 1);
+        var rgb = WithPayload(rgbH, [0x1E, 0x14, 0x0A, 0x32, 0x28, 0x1E]); // B,G,R
+        var rrgb = DdsImage.Load(rgb).GetRgba();
+        Assert.Equal(new byte[] { 10, 20, 30, 255, 30, 40, 50, 255 }, rrgb);
+
+        var rgbaH = UncompressedHeader(0x41, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000, width: 1, height: 1);
+        var rgba = WithPayload(rgbaH, [1, 2, 3, 4]);
+        Assert.Equal(new byte[] { 3, 2, 1, 4 }, DdsImage.Load(rgba).GetRgba());
+    }
+
+    [Fact]
+    public void LoadsLuminance8VolumeAndDecodesSlices()
+    {
+        var header = UncompressedHeader(0x20000, 8, 0xFF, 0, 0, 0, width: 2, height: 2, depth: 2, caps2: 0x200000);
+        var img = DdsImage.Load(WithPayload(header, [1, 2, 3, 4, 5, 6, 7, 8]));
+        Assert.True(img.IsVolume);
+        Assert.Equal(2, img.Depth);
+        Assert.Equal(new byte[] { 1, 1, 1, 255, 2, 2, 2, 255 }, img.GetRgba()[..8]);
+        Assert.Equal(new byte[] { 5, 5, 5, 255, 6, 6, 6, 255 }, img.GetRgba(1)[..8]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => img.GetRgba(2));
+        var truncated = header[..]; // volume needs all 8 payload bytes
+        Assert.Throws<InvalidDataException>(() => DdsImage.Load(WithPayload(truncated, [1, 2, 3, 4])));
+    }
+
+    [Fact]
+    public void RejectsUnsupportedUncompressedFormat()
+    {
+        var badMask = UncompressedHeader(0x20000, 8, 0xF0, 0, 0, 0);
+        Assert.Throws<InvalidDataException>(() => DdsImage.Load(WithPayload(badMask, new byte[4])));
+        var noFlag = UncompressedHeader(0, 8, 0xFF, 0, 0, 0);
+        Assert.Throws<InvalidDataException>(() => DdsImage.Load(WithPayload(noFlag, new byte[4])));
+    }
 }
