@@ -76,6 +76,7 @@ public sealed class GasDocument
         {
             var children = new List<GasNode>();
             var attrs = new List<GasAttribute>();
+            var sawMissingSemicolon = false;
 
             while (true)
             {
@@ -152,7 +153,11 @@ public sealed class GasDocument
                     var body = ParseContents('}');
                     _depth--;
                     if (_pos < _src.Length)
+                    {
                         Expect('}', "to close block");
+                        if (body.MissingSemicolonBeforeClose && _pos < _src.Length && _src[_pos] == ';')
+                            _pos++;
+                    }
                     children.Add(new GasNode(header, body.Children, body.Attributes));
                     continue;
                 }
@@ -172,12 +177,28 @@ public sealed class GasDocument
                 _pos++; // consume '='
 
                 var value = ReadValueUntilSemicolon();
-                Expect(';', "to terminate attribute");
+                var missingSemicolon = false;
+                if (_pos < _src.Length && _src[_pos] == ';')
+                {
+                    _pos++;
+                }
+                else if (closing == '}' && _pos < _src.Length && _src[_pos] == '}'
+                         && value.TrimEnd().EndsWith("]]", StringComparison.Ordinal))
+                {
+                    // DS2's effect scripts write `skrit=[[...]]` then `};`: the attribute's
+                    // semicolon follows the block's closing brace. Accept it there.
+                    missingSemicolon = true;
+                }
+                else
+                {
+                    Expect(';', "to terminate attribute");
+                }
+                if (missingSemicolon) sawMissingSemicolon = true;
 
                 attrs.Add(BuildAttribute(leftText, value));
             }
 
-            return new BlockContents(children, attrs);
+            return new BlockContents(children, attrs, sawMissingSemicolon);
         }
 
         private GasAttribute BuildAttribute(string leftText, string value)
@@ -272,6 +293,20 @@ public sealed class GasDocument
                     }
                     if (_pos + 1 >= _src.Length) throw Err("unterminated [[...]] script literal");
                     _pos += 2;
+                    // DS2 ends script-literal attributes with `]]\n};` (semicolon after the
+                    // block close). Stop the value at the literal so the block can close.
+                    var p = _pos;
+                    while (p < _src.Length && (_src[p] == ' ' || _src[p] == '\t'
+                           || _src[p] == '\r' || _src[p] == '\n')) p++;
+                    if (p < _src.Length && _src[p] == '}')
+                    {
+                        while (_pos < p)
+                        {
+                            if (_src[_pos] == '\n') _line++;
+                            _pos++;
+                        }
+                        return _src[start.._pos];
+                    }
                     continue;
                 }
                 if (!inQuote && c == ';') break;
@@ -328,7 +363,8 @@ public sealed class GasDocument
             new($"GAS parse error at line {_line} (pos {_pos}): {msg}");
     }
 
-    private readonly record struct BlockContents(List<GasNode> Children, List<GasAttribute> Attributes);
+    private readonly record struct BlockContents(
+        List<GasNode> Children, List<GasAttribute> Attributes, bool MissingSemicolonBeforeClose);
 }
 
 /// <summary>A parsed block: header text, ordered child blocks, ordered attributes.</summary>

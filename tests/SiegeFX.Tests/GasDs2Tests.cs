@@ -77,6 +77,32 @@ public class GasDs2Tests
     }
 
     [Fact]
+    public void ScriptLiteralMayEndBeforeClosingBraceWithSemicolonAfterIt()
+    {
+        // DS2 effect scripts write `skrit=[[...]]` then `};` instead of `]];`.
+        var doc = GasDocument.Parse("""
+            [efct]
+            {
+                skrit=[[
+                    run();
+                ]]
+            };
+            [next]
+            {
+                x = 1;
+            }
+            """);
+
+        Assert.Equal(["efct", "next"], doc.Roots.Select(r => r.Header));
+        var skrit = Assert.Single(doc.Roots[0].Attributes);
+        Assert.Equal("skrit", skrit.Name);
+        Assert.StartsWith("[[", skrit.Value);
+        Assert.EndsWith("]]", skrit.Value);
+        Assert.Contains("run();", skrit.Value);
+        Assert.Equal("1", Assert.Single(doc.Roots[1].Attributes).Value);
+    }
+
+    [Fact]
     public void MissingFinalClosingBraceClosesBlockAtEof()
     {
         // frontend_lights.gas, emotes.gas, door_triggered.gas and mp_background_01.gas
