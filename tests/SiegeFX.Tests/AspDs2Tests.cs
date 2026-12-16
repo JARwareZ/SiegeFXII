@@ -147,4 +147,51 @@ public class AspDs2Tests
         Assert.False(mesh.HasSkin);
         Assert.Equal(new[] { -1 }, mesh.BoneParents);
     }
+
+    static byte[] MeshWithCorruptFace(params int[][] faces)
+    {
+        var bsmm = faces.Length == 3
+            ? Bsmm((0, 3))
+            : Bsmm((0, 2), (1, 2));
+        var btri = Chunk("BTRI", w => {
+            w.Write((uint)faces.Length);
+            if (faces.Length == 3) U32s(w, 0u, 3u);
+            else U32s(w, 0u, 2u, 0u, 2u);
+            foreach (var face in faces) U32s(w, (uint)face[0], (uint)face[1], (uint)face[2]);
+        });
+        return Concat(
+            Bmsh(0, 1, 3, 1, "tex"),
+            bsmm,
+            Bvtx((0f, 0f, 0f), (1f, 0f, 0f), (0f, 1f, 0f)),
+            Wcrn((0f, 0, 0f, 0f, 1f, 0u, 0f, 0f), (0f, 0, 0f, 0f, 1f, 0u, 1f, 0f),
+                 (0f, 0, 0f, 0f, 1f, 0u, 0f, 1f)),
+            Bvmp(new[] { 0 }, new[] { 1 }, new[] { 2 }),
+            btri);
+    }
+
+    [Fact]
+    public void StrictModeRejectsCorruptBtriFaceAndTolerantModeSkipsIt()
+    {
+        var data = MeshWithCorruptFace([0, 1, 2], [0, 99, 2], [2, 1, 0]);
+
+        var ex = Assert.Throws<InvalidDataException>(() => AspMesh.Load(data));
+        Assert.Contains("BTRI index 99 at triangle 1 out of range (corners=3)", ex.Message);
+
+        var mesh = AspMesh.Load(data, tolerateCorruptTriangles: true);
+        Assert.Equal(new[] { 0, 1, 2, 2, 1, 0 }, mesh.TriangleIndices);
+        Assert.Equal(new AspMesh.SkippedTriangle(1, 0, 99, 2), Assert.Single(mesh.SkippedTriangles));
+        Assert.Equal(new AspMesh.Subset(0, 2, 0), Assert.Single(mesh.Subsets));
+    }
+
+    [Fact]
+    public void TolerantModeRebuildsSubsetSpansAroundSkippedFace()
+    {
+        var mesh = AspMesh.Load(
+            MeshWithCorruptFace([0, 1, 2], [1, 2, 0], [0, 500, 1], [2, 0, 1]),
+            tolerateCorruptTriangles: true);
+
+        Assert.Equal(3, mesh.TriangleCount);
+        Assert.Equal(new AspMesh.SkippedTriangle(2, 0, 500, 1), Assert.Single(mesh.SkippedTriangles));
+        Assert.Equal(new[] { new AspMesh.Subset(0, 2, 0), new AspMesh.Subset(2, 1, 1) }, mesh.Subsets);
+    }
 }

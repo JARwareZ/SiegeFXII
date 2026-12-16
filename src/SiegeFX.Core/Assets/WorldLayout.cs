@@ -52,6 +52,12 @@ public sealed class WorldLayout
     /// didn't, or the neighbor's stitch file is missing.</summary>
     public int DanglingStitchCount { get; }
 
+    /// <summary>Stitch edges pointing at a destination region that was not included in
+    /// the <see cref="RegionEntry"/> set passed to <see cref="Build"/>. Expected in partial
+    /// builds such as first-ring neighbor preload (the loaded ring's far-side edges point
+    /// at the next ring); kept separate from data errors in <see cref="DanglingStitchCount"/>.</summary>
+    public int ExternalStitchCount { get; }
+
     private WorldLayout(
         string rootRegion,
         IReadOnlyDictionary<string, Matrix4x4> regionOffsets,
@@ -59,7 +65,8 @@ public sealed class WorldLayout
         IReadOnlyDictionary<uint, string> guidToRegion,
         int unreachableRegionCount,
         int unresolvedStitchCount,
-        int danglingStitchCount)
+        int danglingStitchCount,
+        int externalStitchCount)
     {
         RootRegion = rootRegion;
         RegionOffsets = regionOffsets;
@@ -68,6 +75,7 @@ public sealed class WorldLayout
         UnreachableRegionCount = unreachableRegionCount;
         UnresolvedStitchCount = unresolvedStitchCount;
         DanglingStitchCount = danglingStitchCount;
+        ExternalStitchCount = externalStitchCount;
     }
 
     /// <summary>One region's inputs to the world build. <see cref="Path"/> is the
@@ -89,7 +97,7 @@ public sealed class WorldLayout
     {
         if (regions.Count == 0)
             return new WorldLayout("", new Dictionary<string, Matrix4x4>(),
-                new Dictionary<uint, Matrix4x4>(), new Dictionary<uint, string>(), 0, 0, 0);
+                new Dictionary<uint, Matrix4x4>(), new Dictionary<uint, string>(), 0, 0, 0, 0);
 
         var entryByPath = new Dictionary<string, RegionEntry>(regions.Count);
         var pathByLeaf = new Dictionary<string, string>(regions.Count, StringComparer.OrdinalIgnoreCase);
@@ -141,7 +149,7 @@ public sealed class WorldLayout
         }
         if (root is null)
             return new WorldLayout("", new Dictionary<string, Matrix4x4>(),
-                new Dictionary<uint, Matrix4x4>(), new Dictionary<uint, string>(), regions.Count, 0, 0);
+                new Dictionary<uint, Matrix4x4>(), new Dictionary<uint, string>(), regions.Count, 0, 0, 0);
 
         var regionOffsets = new Dictionary<string, Matrix4x4> { [root] = Matrix4x4.Identity };
         var transforms = new Dictionary<uint, Matrix4x4>();
@@ -153,6 +161,7 @@ public sealed class WorldLayout
 
         var unresolved = 0;
         var dangling = 0;
+        var external = 0;
         var queue = new Queue<string>();
         queue.Enqueue(root);
 
@@ -189,7 +198,7 @@ public sealed class WorldLayout
 
             foreach (var (destLeaf, curPairs) in curStitchByDest)
             {
-                if (!pathByLeaf.TryGetValue(destLeaf, out var farRegionPath)) { dangling += curPairs.Count; continue; }
+                if (!pathByLeaf.TryGetValue(destLeaf, out var farRegionPath)) { external += curPairs.Count; continue; }
                 if (regionOffsets.ContainsKey(farRegionPath)) continue;
                 var farEntry = entryByPath[farRegionPath];
 
@@ -247,7 +256,7 @@ public sealed class WorldLayout
             if (!regionOffsets.ContainsKey(e.Path)) unreachableRegions++;
 
         return new WorldLayout(root, regionOffsets, transforms, reachedGuidToRegion,
-            unreachableRegions, unresolved, dangling);
+            unreachableRegions, unresolved, dangling, external);
     }
 
     private static string LeafName(string path)

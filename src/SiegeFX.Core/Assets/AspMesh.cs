@@ -80,6 +80,12 @@ public sealed class AspMesh
     /// <summary>True when a WCRN chunk was present and per-corner skin data has been populated.</summary>
     public bool HasSkin => SkinWeights.Length > 0;
 
+    /// <summary>BTRI faces dropped by <see cref="Load(byte[], bool)"/> in tolerant mode
+    /// because a corner index fell outside <see cref="Corners"/>. Empty in strict mode.</summary>
+    public IReadOnlyList<SkippedTriangle> SkippedTriangles { get; init; } = Array.Empty<SkippedTriangle>();
+
+    public readonly record struct SkippedTriangle(int TriangleIndex, int A, int B, int C);
+
     public int TriangleCount => TriangleIndices.Length / 3;
     public int BoneCount => BoneNames.Count;
 
@@ -94,7 +100,10 @@ public sealed class AspMesh
     /// triangles owned by this subset.</summary>
     public readonly record struct Subset(int FirstTriangle, int TriangleCount, int TextureIndex);
 
-    public static AspMesh Load(byte[] data)
+    /// <summary>Parses an ASP mesh. Strict by default: an out-of-range BTRI face throws.
+    /// Set <paramref name="tolerateCorruptTriangles"/> to drop only those faces (recorded
+    /// in <see cref="SkippedTriangles"/>) while chunk/structural errors stay fatal.</summary>
+    public static AspMesh Load(byte[] data, bool tolerateCorruptTriangles = false)
     {
         var chunks = AspScanner.Scan(data);
         if (chunks.Count == 0)
@@ -553,16 +562,10 @@ public sealed class AspMesh
         if (tris.Length > 0 && corners.Length == 0)
             throw new InvalidDataException("ASP has BTRI but no BCRN");
 
-        // BTRI indices point into Corners, not directly into Positions. Validate both hops
-        // here so bad asset data fails fast with a diagnosable error instead of crashing the
-        // GL driver with an out-of-range EBO or hitting IndexOutOfRangeException deep in
-        // StaticMesh.
-        for (var i = 0; i < tris.Length; i++)
-        {
-            var ti = tris[i];
-            if ((uint)ti >= (uint)corners.Length)
-                throw new InvalidDataException($"BTRI index {ti} at triangle {i / 3} out of range (corners={corners.Length})");
-        }
+        // Validate corner->position hops here so bad asset data fails fast with a diagnosable
+        // error instead of crashing the GL driver or hitting IndexOutOfRangeException deep in
+        // StaticMesh. BTRI face validation happens after subset fallback so tolerant loads can
+        // drop corrupt faces and recompute subset spans coherently.
         for (var i = 0; i < corners.Length; i++)
         {
             var vi = corners[i].VertexIndex;
@@ -592,6 +595,55 @@ public sealed class AspMesh
         if (subsets.Length == 0 && tris.Length > 0)
             subsets = new[] { new Subset(0, tris.Length / 3, 0) };
 
+        var skippedTriangles = new List<SkippedTriangle>();
+        if (!tolerateCorruptTriangles)
+        {
+            // BTRI indices point into Corners, not directly into Positions.
+            for (var i = 0; i < tris.Length; i++)
+            {
+                var ti = tris[i];
+                if ((uint)ti >= (uint)corners.Length)
+                    throw new InvalidDataException($"BTRI index {ti} at triangle {i / 3} out of range (corners={corners.Length})");
+            }
+        }
+        else
+        {
+            var badFace = new bool[tris.Length / 3];
+            for (var f = 0; f < badFace.Length; f++)
+            {
+                int a = tris[f * 3], b = tris[f * 3 + 1], c = tris[f * 3 + 2];
+                if ((uint)a >= (uint)corners.Length || (uint)b >= (uint)corners.Length || (uint)c >= (uint)corners.Length)
+                {
+                    badFace[f] = true;
+                    skippedTriangles.Add(new SkippedTriangle(f, a, b, c));
+                }
+            }
+            if (skippedTriangles.Count > 0)
+            {
+                var keptTris = new List<int>(tris.Length - skippedTriangles.Count * 3);
+                for (var f = 0; f < badFace.Length; f++)
+                {
+                    if (badFace[f]) continue;
+                    keptTris.Add(tris[f * 3]);
+                    keptTris.Add(tris[f * 3 + 1]);
+                    keptTris.Add(tris[f * 3 + 2]);
+                }
+                tris = keptTris.ToArray();
+                var keptSubsets = new List<Subset>(subsets.Length);
+                var newCursor = 0;
+                foreach (var sub in subsets)
+                {
+                    var keptFaces = 0;
+                    for (var f = sub.FirstTriangle; f < sub.FirstTriangle + sub.TriangleCount; f++)
+                        if (f >= 0 && f < badFace.Length && !badFace[f]) keptFaces++;
+                    if (keptFaces == 0) continue;
+                    keptSubsets.Add(new Subset(newCursor, keptFaces, sub.TextureIndex));
+                    newCursor += keptFaces;
+                }
+                subsets = keptSubsets.ToArray();
+            }
+        }
+
         // Precompute inv(worldBind[i]) for rigged meshes. The composition assumes parents
         // precede children in BoneParents; the skinning path asserts the same invariant at
         // runtime, so we check once here at load and emit a diagnosable error instead.
@@ -614,6 +666,7 @@ public sealed class AspMesh
             Subsets             = subsets,
             SkinWeights         = skinWeights,
             SkinBones           = skinBones,
+            SkippedTriangles    = skippedTriangles,
         };
     }
 

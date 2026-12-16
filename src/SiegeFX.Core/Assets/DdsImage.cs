@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Text;
 
 namespace SiegeFX.Core.Assets;
@@ -9,12 +10,16 @@ public enum DdsFormat
     Dxt1,
     Dxt3,
     Dxt5,
+    Luminance8,
+    Rgb8,
+    Rgba8,
 }
 
 /// <summary>
 /// DirectDraw Surface (.dds) texture, the format Dungeon Siege II uses for
 /// nearly all of its art in place of DS1's .raw files. Loads and validates the
-/// 128-byte header and guarantees the top mip's compressed blocks are present.
+/// 128-byte header for DXT-compressed and uncompressed 8/24/32-bit pixel
+/// formats, including 3D volumes (decoded one Z slice at a time).
 /// </summary>
 public sealed class DdsImage
 {
@@ -22,23 +27,43 @@ public sealed class DdsImage
     public const int MaxDimension = RawImage.MaxDimension;
 
     const uint DdpfFourCc = 0x4;
+    const uint DdpfAlphaPixels = 0x1;
+    const uint DdpfRgb = 0x40;
+    const uint DdpfLuminance = 0x20000;
+    const uint DdsdVolume = 0x200000;
 
     public int Width { get; }
     public int Height { get; }
+    /// <summary>Z depth of a volume texture; 1 for ordinary 2D DDS files.</summary>
+    public int Depth { get; }
+    public bool IsVolume { get; }
     public DdsFormat Format { get; }
     public int MipCount { get; }
+    /// <summary>On-disk FourCC; empty for uncompressed pixel formats.</summary>
     public string FourCC { get; }
     public byte[] Data { get; }
 
-    DdsImage(int width, int height, DdsFormat format, int mipCount, string fourCC, byte[] data)
+    readonly uint _rMask, _gMask, _bMask, _aMask;
+
+    DdsImage(int width, int height, int depth, bool isVolume, DdsFormat format, int mipCount,
+             string fourCC, byte[] data, uint rMask, uint gMask, uint bMask, uint aMask)
     {
         Width = width;
         Height = height;
+        Depth = depth;
+        IsVolume = isVolume;
         Format = format;
         MipCount = mipCount;
         FourCC = fourCC;
         Data = data;
+        _rMask = rMask;
+        _gMask = gMask;
+        _bMask = bMask;
+        _aMask = aMask;
     }
+
+    static bool IsUncompressed(DdsFormat format) =>
+        format is DdsFormat.Luminance8 or DdsFormat.Rgb8 or DdsFormat.Rgba8;
 
     public static bool IsDds(ReadOnlySpan<byte> data) =>
         data.Length >= HeaderSize &&
@@ -63,42 +88,111 @@ public sealed class DdsImage
         int mipCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(28));
         if (mipCount == 0) mipCount = 1;
 
+        int rawDepth = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(24));
+        uint caps2 = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(112));
+        bool isVolume = (caps2 & DdsdVolume) != 0 || rawDepth > 1;
+        if (isVolume && (rawDepth <= 0 || rawDepth > MaxDimension))
+            throw new InvalidDataException($"DDS volume depth out of range: {rawDepth}");
+        int depth = isVolume ? rawDepth : 1;
+
         int pfSize = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(76));
         uint pfFlags = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(80));
         if (pfSize != 32)
             throw new InvalidDataException($"DDS pixel format size {pfSize} != 32");
-        if ((pfFlags & DdpfFourCc) == 0)
-            throw new InvalidDataException($"Unsupported DDS pixel format flags 0x{pfFlags:X}");
 
-        string fourCC = Encoding.ASCII.GetString(data, 84, 4);
-        DdsFormat format = fourCC switch
+        string fourCC = "";
+        DdsFormat format;
+        uint rMask = 0, gMask = 0, bMask = 0, aMask = 0;
+        if ((pfFlags & DdpfFourCc) != 0)
         {
-            "DXT1" => DdsFormat.Dxt1,
-            "DXT3" => DdsFormat.Dxt3,
-            "DXT5" => DdsFormat.Dxt5,
-            _ => throw new InvalidDataException($"Unsupported DDS FourCC '{fourCC}'"),
-        };
+            if (isVolume)
+                throw new InvalidDataException("DDS compressed volume textures are unsupported");
+            fourCC = Encoding.ASCII.GetString(data, 84, 4);
+            format = fourCC switch
+            {
+                "DXT1" => DdsFormat.Dxt1,
+                "DXT3" => DdsFormat.Dxt3,
+                "DXT5" => DdsFormat.Dxt5,
+                _ => throw new InvalidDataException($"Unsupported DDS FourCC '{fourCC}'"),
+            };
+        }
+        else
+        {
+            uint bitsPerPixel = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(88));
+            rMask = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(92));
+            gMask = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(96));
+            bMask = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(100));
+            aMask = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(104));
+            format = ClassifyUncompressed(pfFlags, bitsPerPixel, rMask, gMask, bMask, aMask);
+        }
 
-        var image = new DdsImage(width, height, format, mipCount, fourCC, data);
+        var image = new DdsImage(width, height, depth, isVolume, format, mipCount,
+            fourCC, data, rMask, gMask, bMask, aMask);
         image.ValidateTopMip();
         return image;
+    }
+
+    static DdsFormat ClassifyUncompressed(uint flags, uint bits, uint r, uint g, uint b, uint a)
+    {
+        bool hasRgb = (flags & DdpfRgb) != 0;
+        bool hasLum = (flags & DdpfLuminance) != 0;
+        bool hasAlpha = (flags & DdpfAlphaPixels) != 0;
+        if (hasLum && bits == 8 && g == 0 && b == 0 && a == 0 && IsByteMask(r))
+            return DdsFormat.Luminance8;
+        if (hasRgb && bits == 24 && !hasAlpha && a == 0 &&
+            IsByteMask(r) && IsByteMask(g) && IsByteMask(b) && (r | g | b) == 0x00FFFFFFu)
+            return DdsFormat.Rgb8;
+        if (hasRgb && bits == 32 && hasAlpha &&
+            IsByteMask(r) && IsByteMask(g) && IsByteMask(b) && IsByteMask(a) &&
+            (r | g | b | a) == 0xFFFFFFFFu)
+            return DdsFormat.Rgba8;
+        throw new InvalidDataException(
+            $"Unsupported uncompressed DDS pixel format flags=0x{flags:X} bits={bits} " +
+            $"masks=0x{r:X}/0x{g:X}/0x{b:X}/0x{a:X}");
+    }
+
+    static bool IsByteMask(uint mask)
+    {
+        if (mask == 0) return false;
+        int shift = BitOperations.TrailingZeroCount(mask);
+        return (mask >> shift) == 0xFFu;
     }
 
     int BlockBytes => Format == DdsFormat.Dxt1 ? 8 : 16;
 
     void ValidateTopMip()
     {
-        long blocksX = (Width + 3) / 4;
-        long blocksY = (Height + 3) / 4;
-        long need = HeaderSize + blocksX * blocksY * BlockBytes;
+        long need;
+        if (IsUncompressed(Format))
+        {
+            int bpp = Format switch { DdsFormat.Luminance8 => 1, DdsFormat.Rgb8 => 3, _ => 4 };
+            need = HeaderSize + (long)Width * Height * Depth * bpp;
+        }
+        else
+        {
+            long blocksX = (Width + 3) / 4;
+            long blocksY = (Height + 3) / 4;
+            need = HeaderSize + blocksX * blocksY * BlockBytes;
+        }
         if (Data.Length < need)
             throw new InvalidDataException(
                 $"DDS pixel data truncated: need {need} bytes, have {Data.Length}");
     }
 
-    /// <summary>Decodes the top mip into top-down RGBA (four bytes per pixel).</summary>
-    public byte[] GetRgba()
+    /// <summary>Decodes the top mip into top-down RGBA (four bytes per pixel).
+    /// For a volume texture this is slice 0; pass a <paramref name="slice"/> to
+    /// <see cref="GetRgba(int)"/> to decode another Z slice.</summary>
+    public byte[] GetRgba() => GetRgba(0);
+
+    /// <summary>Decodes one Z slice of the top mip into top-down RGBA.
+    /// Non-volume textures only have slice 0.</summary>
+    public byte[] GetRgba(int slice)
     {
+        if (slice < 0 || slice >= Depth)
+            throw new ArgumentOutOfRangeException(nameof(slice), $"DDS slice {slice} out of range (depth={Depth})");
+        if (IsUncompressed(Format))
+            return DecodeUncompressedSlice(slice);
+
         int blocksX = (Width + 3) / 4;
         int blocksY = (Height + 3) / 4;
         var rgba = new byte[Width * Height * 4];
@@ -112,6 +206,41 @@ public sealed class DdsImage
                 DecodeBlock(Data.AsSpan(offset, BlockBytes), block);
                 CopyBlock(block, rgba, bx, by);
             }
+        }
+        return rgba;
+    }
+
+    byte[] DecodeUncompressedSlice(int slice)
+    {
+        int bpp = Format switch { DdsFormat.Luminance8 => 1, DdsFormat.Rgb8 => 3, _ => 4 };
+        int pixels = Width * Height;
+        var rgba = new byte[pixels * 4];
+        int offset = HeaderSize + slice * pixels * bpp;
+        if (Format == DdsFormat.Luminance8)
+        {
+            for (int i = 0; i < pixels; i++, offset++)
+            {
+                byte l = Data[offset];
+                rgba[i * 4] = l;
+                rgba[i * 4 + 1] = l;
+                rgba[i * 4 + 2] = l;
+                rgba[i * 4 + 3] = 255;
+            }
+            return rgba;
+        }
+        int rs = BitOperations.TrailingZeroCount(_rMask);
+        int gs = BitOperations.TrailingZeroCount(_gMask);
+        int bs = BitOperations.TrailingZeroCount(_bMask);
+        int @as = _aMask != 0 ? BitOperations.TrailingZeroCount(_aMask) : 0;
+        for (int i = 0; i < pixels; i++, offset += bpp)
+        {
+            uint v = bpp == 3
+                ? (uint)(Data[offset] | (Data[offset + 1] << 8) | (Data[offset + 2] << 16))
+                : BinaryPrimitives.ReadUInt32LittleEndian(Data.AsSpan(offset, 4));
+            rgba[i * 4] = (byte)((v & _rMask) >> rs);
+            rgba[i * 4 + 1] = (byte)((v & _gMask) >> gs);
+            rgba[i * 4 + 2] = (byte)((v & _bMask) >> bs);
+            rgba[i * 4 + 3] = _aMask != 0 ? (byte)((v & _aMask) >> @as) : (byte)255;
         }
         return rgba;
     }
