@@ -59,52 +59,105 @@ public sealed class GasDocument
         private const int MaxBlockDepth = 512;
 
         private readonly string _src;
+        private readonly bool _allowEofClose;
         private int _pos;
         private int _line = 1;
         private int _depth;
 
-        public Parser(string src) { _src = src; }
+        public Parser(string src)
+        {
+            _src = src;
+            // DS2 ships multi-line files with a missing final '}'. Keep rejecting a
+            // single-line fragment like "[a] { x = 1; " as malformed (DS1 contract).
+            _allowEofClose = src.IndexOf('\n') >= 0;
+        }
 
         public BlockContents ParseContents(char closing)
         {
             var children = new List<GasNode>();
             var attrs = new List<GasAttribute>();
+            var sawMissingSemicolon = false;
 
             while (true)
             {
                 SkipTrivia();
                 if (_pos >= _src.Length)
                 {
-                    if (closing != '\0')
+                    // DS2 ships several files whose final block brace is missing
+                    // (mp_background_01.gas ends after its last attribute, emotes.gas and
+                    // door_triggered.gas close their last child but not the parent). The
+                    // retail engine accepts EOF as an implicit close.
+                    if (closing != '\0' && !_allowEofClose)
                         throw Err($"unexpected EOF, expected '{closing}'");
                     break;
                 }
                 var c = _src[_pos];
                 if (c == closing) break;
+                // DS2 ships files with stray top-level '}' (often a doubled `}}` after a
+                // template); the retail engine ignores them. Only tolerate at top level so
+                // a missing ';' inside a block still fails like DS1 expects.
+                if (c == '}' && closing == '\0') { _pos++; continue; }
 
                 if (c == '[')
                 {
                     var headerLine = _line;
                     var header = ReadBracketedHeader();
                     SkipTrivia();
+                    // DS2 repeats a block header before its '{' (`[textures]\n[textures]\n{`).
+                    // Consume repeated identical headers but stop on a different one.
+                    while (_pos < _src.Length && _src[_pos] == '[')
+                    {
+                        var savePos = _pos;
+                        var saveLine = _line;
+                        var next = ReadBracketedHeader();
+                        if (next != header)
+                        {
+                            _pos = savePos;
+                            _line = saveLine;
+                            break;
+                        }
+                        SkipTrivia();
+                    }
                     // DS1 ships with asset typos between ']' and the body's '{': stray
                     // alphanumerics (`[anim_files]d`) or entire misplaced attribute lines
                     // (`[physics]\n gib_gore_good = true; \n {...}`). The retail game loads
                     // these, so mimic that tolerance: skip any content up to the next '{',
                     // bailing if we'd swallow a sibling '[' or the parent's '}'.
+                    var contentStart = _pos;
+                    var contentLine = _line;
                     while (_pos < _src.Length && _src[_pos] != '{' && _src[_pos] != '[' && _src[_pos] != '}')
                     {
                         if (_src[_pos] == '\n') _line++;
                         _pos++;
                     }
-                    if (_pos >= _src.Length || _src[_pos] != '{')
-                        throw Err($"expected '{{' to open block [{header}] (opened at line {headerLine}, saw '{PeekChar()}')");
-                    _pos++;
+                    var implicitBrace = false;
+                    if (_pos < _src.Length && _src[_pos] == '}')
+                    {
+                        // DS2's set_definitions.gas drops the '{' after a [*] header but keeps
+                        // its attributes and closing '}'; parse them as the block body.
+                        implicitBrace = _src[contentStart.._pos].Contains('=');
+                    }
+                    if (implicitBrace)
+                    {
+                        _pos = contentStart;
+                        _line = contentLine;
+                    }
+                    else
+                    {
+                        if (_pos >= _src.Length || _src[_pos] != '{')
+                            throw Err($"expected '{{' to open block [{header}] (opened at line {headerLine}, saw '{PeekChar()}')");
+                        _pos++;
+                    }
                     if (++_depth > MaxBlockDepth)
                         throw Err($"GAS nesting exceeds {MaxBlockDepth} (header [{header}] at line {headerLine})");
                     var body = ParseContents('}');
                     _depth--;
-                    Expect('}', "to close block");
+                    if (_pos < _src.Length)
+                    {
+                        Expect('}', "to close block");
+                        if (body.MissingSemicolonBeforeClose && _pos < _src.Length && _src[_pos] == ';')
+                            _pos++;
+                    }
                     children.Add(new GasNode(header, body.Children, body.Attributes));
                     continue;
                 }
@@ -124,12 +177,28 @@ public sealed class GasDocument
                 _pos++; // consume '='
 
                 var value = ReadValueUntilSemicolon();
-                Expect(';', "to terminate attribute");
+                var missingSemicolon = false;
+                if (_pos < _src.Length && _src[_pos] == ';')
+                {
+                    _pos++;
+                }
+                else if (closing == '}' && _pos < _src.Length && _src[_pos] == '}'
+                         && value.TrimEnd().EndsWith("]]", StringComparison.Ordinal))
+                {
+                    // DS2's effect scripts write `skrit=[[...]]` then `};`: the attribute's
+                    // semicolon follows the block's closing brace. Accept it there.
+                    missingSemicolon = true;
+                }
+                else
+                {
+                    Expect(';', "to terminate attribute");
+                }
+                if (missingSemicolon) sawMissingSemicolon = true;
 
                 attrs.Add(BuildAttribute(leftText, value));
             }
 
-            return new BlockContents(children, attrs);
+            return new BlockContents(children, attrs, sawMissingSemicolon);
         }
 
         private GasAttribute BuildAttribute(string leftText, string value)
@@ -224,6 +293,20 @@ public sealed class GasDocument
                     }
                     if (_pos + 1 >= _src.Length) throw Err("unterminated [[...]] script literal");
                     _pos += 2;
+                    // DS2 ends script-literal attributes with `]]\n};` (semicolon after the
+                    // block close). Stop the value at the literal so the block can close.
+                    var p = _pos;
+                    while (p < _src.Length && (_src[p] == ' ' || _src[p] == '\t'
+                           || _src[p] == '\r' || _src[p] == '\n')) p++;
+                    if (p < _src.Length && _src[p] == '}')
+                    {
+                        while (_pos < p)
+                        {
+                            if (_src[_pos] == '\n') _line++;
+                            _pos++;
+                        }
+                        return _src[start.._pos];
+                    }
                     continue;
                 }
                 if (!inQuote && c == ';') break;
@@ -280,7 +363,8 @@ public sealed class GasDocument
             new($"GAS parse error at line {_line} (pos {_pos}): {msg}");
     }
 
-    private readonly record struct BlockContents(List<GasNode> Children, List<GasAttribute> Attributes);
+    private readonly record struct BlockContents(
+        List<GasNode> Children, List<GasAttribute> Attributes, bool MissingSemicolonBeforeClose);
 }
 
 /// <summary>A parsed block: header text, ordered child blocks, ordered attributes.</summary>
