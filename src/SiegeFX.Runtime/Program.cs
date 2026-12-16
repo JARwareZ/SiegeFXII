@@ -128,6 +128,9 @@ bool diagMode = false;
 bool noVideo = false;
 bool bootMode = false;
 string? ds1Resources = null;
+bool ds2MenuMode = false;
+string? ds2ResourcesDir = null;
+bool ds2BootMode = false;
 
 // Phase 21b-1 — `--diag` is a top-level flag that pairs with any other
 // invocation. It enables: per-stage Stopwatch timing inside OnLoad and a
@@ -397,13 +400,23 @@ else if (args.Length == 0)
         const string entryRegion = "/world/maps/ds2_world/regions/a0_01_01_tutbeach";
         Console.WriteLine($"[ds2] boot: install='{root}' resources='{ds2Resources}'");
         Console.WriteLine("[ds2] boot: tanks Logic.ds2res, Objects.ds2res, Terrain.ds2res, World.ds2map ready");
-        Console.WriteLine($"[ds2] boot: DS1 frontend scene unavailable on DS2 data; launching entry region {entryRegion}");
         bootMode = false;
+        ds2BootMode = true;
+        ds2ResourcesDir = ds2Resources;
         regionMap = mapPath;
         regionTerrain = terrainPath;
         playLogic = logicPath;
         playObjects = objectsPath;
         regionPath = entryRegion;
+        if (Environment.GetEnvironmentVariable("SIEGEFX_DS2_SKIP_MENU") == "1")
+        {
+            Console.WriteLine($"[ds2] boot: SIEGEFX_DS2_SKIP_MENU=1; skipping main menu, launching entry region {entryRegion}");
+        }
+        else
+        {
+            ds2MenuMode = true;
+            Console.WriteLine($"[ds2] boot: showing DS2 main menu; Single Player launches entry region {entryRegion} (SIEGEFX_DS2_SKIP_MENU=1 bypasses)");
+        }
     }
     else if (!string.IsNullOrEmpty(ds1Env) || !string.IsNullOrEmpty(ds2Env))
     {
@@ -530,7 +543,8 @@ static string? ResolveDs2Resources()
 // world: the original's multiplayer placements in place of the single-player ones.
 SiegeFX.Core.Assets.RegionObjects.MultiplayerWorld = Environment.GetEnvironmentVariable("SIEGEFX_MP_ROLE") is not null;
 using var host = new RenderHost(
-    bootMode ? "SiegeFX" : "SiegeFX  —  RMB+WASD to fly, Shift to sprint, Esc to quit",
+    ds2BootMode ? "Dungeon Siege II"
+        : bootMode ? "SiegeFX" : "SiegeFX  —  RMB+WASD to fly, Shift to sprint, Esc to quit",
     meshPath: meshPath,
     texturePath: texturePath,
     regionMapTankPath: regionMap,
@@ -549,7 +563,9 @@ using var host = new RenderHost(
     diagMode: diagMode,
     bootMode: bootMode,
     ds1ResourcesDir: ds1Resources,
-    noVideo: noVideo);
+    noVideo: noVideo,
+    ds2MenuMode: ds2MenuMode,
+    ds2ResourcesDir: ds2ResourcesDir);
 try
 {
     host.Run();
