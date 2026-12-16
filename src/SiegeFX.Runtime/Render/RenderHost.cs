@@ -34687,25 +34687,25 @@ void main()
         if (UsesDs2Hud)
         {
             if (_player is null || _iconRenderer is null || _nisPhase != NisPhase.Off) return;
-            var combat = _player.Actor.Combat;
-            var stats = _player.Actor.Stats;
-            float hpFrac = stats.MaxLife > 0f ? combat.CurrentLife / stats.MaxLife : 0f;
-            float mpFrac = stats.MaxMana > 0f ? combat.CurrentMana / stats.MaxMana : 0f;
-            float xpFrac = 0f;
+            var ds2Combat = _player.Actor.Combat;
+            var ds2Stats = _player.Actor.Stats;
+            float ds2Hp = ds2Stats.MaxLife > 0f ? ds2Combat.CurrentLife / ds2Stats.MaxLife : 0f;
+            float ds2Mp = ds2Stats.MaxMana > 0f ? ds2Combat.CurrentMana / ds2Stats.MaxMana : 0f;
+            float ds2Xp = 0f;
             if (_progression is not null)
             {
                 long span = _progression.XpForNextLevel - _progression.XpForCurrentLevel;
-                if (span > 0) xpFrac = (float)_progression.XpIntoCurrentLevel / span;
+                if (span > 0) ds2Xp = (float)_progression.XpIntoCurrentLevel / span;
             }
-            GlTexture? portrait = _playerPortraitLive;
-            if (portrait is null && !string.IsNullOrEmpty(_playerPortraitIconName))
-                portrait = _awpPortraitTex ??= TryGetGuiTexture(_playerPortraitIconName);
+            GlTexture? ds2Portrait = _playerPortraitLive;
+            if (ds2Portrait is null && !string.IsNullOrEmpty(_playerPortraitIconName))
+                ds2Portrait = _awpPortraitTex ??= TryGetGuiTexture(_playerPortraitIconName);
             GlTexture? s1 = ResolveAwpSlotByWeaponClass("weapon_melee");
             GlTexture? s2 = ResolveAwpSlotByWeaponClass("weapon_ranged");
             GlTexture? s3 = ResolveAwpSlotIcon(AwpSpellIcon(_playerSpellbook?.Primary));
             GlTexture? s4 = ResolveAwpSlotIcon(AwpSpellIcon(_playerSpellbook?.Secondary));
             EnsureDs2Hud()?.DrawCharacterAwp(_iconRenderer, viewportW, viewportH,
-                portrait, hpFrac, mpFrac, xpFrac, _activeAbilityIdx, s1, s2, s3, s4);
+                ds2Portrait, ds2Hp, ds2Mp, ds2Xp, _activeAbilityIdx, s1, s2, s3, s4);
             return;
         }
         if (_player is null || _iconRenderer is null || _barRenderer is null || _textRenderer is null) return;
