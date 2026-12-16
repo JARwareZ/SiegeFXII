@@ -48,7 +48,7 @@ public sealed class TemplateStore
         try { doc = GasDocument.Load(System.Text.Encoding.UTF8.GetBytes(gasText)); }
         catch { return 0; }
         int added = 0;
-        foreach (var node in doc.Roots)
+        foreach (var node in EnumerateTemplateNodes(doc))
         {
             if (!TryParseHeader(node.Header, out var typeTag, out var name)) continue;
             if (_byName.ContainsKey(name)) continue;
@@ -87,7 +87,7 @@ public sealed class TemplateStore
             try { doc = GasDocument.Load(bytes); }
             catch (Exception ex) { diags.Add($"{path}: parse failed: {ex.Message}"); continue; }
 
-            foreach (var node in doc.Roots)
+            foreach (var node in EnumerateTemplateNodes(doc))
             {
                 if (!TryParseHeader(node.Header, out var typeTag, out var name)) continue;
                 // A template store catalogues everything that looks like a template; actor
@@ -117,6 +117,24 @@ public sealed class TemplateStore
         }
 
         return (store, diags);
+    }
+
+    /// <summary>Yields every node in a parsed document that could carry a template header.
+    /// Shipped DS2 files sometimes omit a block's closing brace before the next top-level
+    /// <c>[t:template,n:…]</c> (lights.gas's base_fire_glb_pit_gom and door_triggered.gas),
+    /// so the parser legally nests later templates beneath the unclosed one. The retail
+    /// engine still loads them as independent roots, so catalogue template-shaped nodes at
+    /// any depth rather than only the document's top level.</summary>
+    static IEnumerable<GasNode> EnumerateTemplateNodes(GasDocument doc)
+    {
+        var stack = new Stack<GasNode>();
+        for (int i = doc.Roots.Count - 1; i >= 0; i--) stack.Push(doc.Roots[i]);
+        while (stack.Count > 0)
+        {
+            var node = stack.Pop();
+            yield return node;
+            for (int i = node.Children.Count - 1; i >= 0; i--) stack.Push(node.Children[i]);
+        }
     }
 
     /// <summary>Parses <c>t:template,n:NAME</c>-shaped headers into their type tag and
