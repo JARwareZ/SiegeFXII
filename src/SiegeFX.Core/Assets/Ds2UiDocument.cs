@@ -62,7 +62,7 @@ public sealed class Ds2UiDocument
                 int p = msg.IndexOf(verb, StringComparison.OrdinalIgnoreCase);
                 if (p < 0) continue;
                 p += verb.Length;
-                int end = msg.IndexOf(')', p);
+                int end = msg.IndexOfAny(new[] { ')', '(' }, p);
                 if (end > p) return msg[p..end].Trim();
             }
             return null;
