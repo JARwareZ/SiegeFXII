@@ -1026,7 +1026,7 @@ static int CmdRegionElevators(string[] a)
     var mapReader = new TankReader(mapTank);
     using var terrainTank = TankFile.Open(a[1]);
     var terrainReader = new TankReader(terrainTank);
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -1431,7 +1431,7 @@ static int CmdWorldMapPoint(string[] a)
     var mapReader = new TankReader(mapTank);
     using var terrainTank = TankFile.Open(a[1]);
     var terrainReader = new TankReader(terrainTank);
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -2210,7 +2210,7 @@ static int CmdRegionLayout(string[] a)
 
     var graph = RegionGraph.Load(mapReader.ExtractToMemory(regionPath + "/terrain_nodes/nodes.gas"));
 
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -2283,7 +2283,7 @@ static int CmdRegionNav(string[] a)
     if (regionPath.EndsWith('/')) regionPath = regionPath[..^1];
 
     var graph = RegionGraph.Load(mapReader.ExtractToMemory(regionPath + "/terrain_nodes/nodes.gas"));
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -2386,7 +2386,7 @@ static int CmdRegionNavFuzz(string[] a)
     using var terrainTank = TankFile.Open(a[1]);
     var terrainReader = new TankReader(terrainTank);
 
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     var snoFails = new List<string>();
     var snoUnresolved = new List<uint>();
@@ -2594,7 +2594,7 @@ static int CmdRegionPathFuzz(string[] a)
     var mapReader = new TankReader(mapTank);
     using var terrainTank = TankFile.Open(a[1]);
     var terrainReader = new TankReader(terrainTank);
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -2801,7 +2801,7 @@ static int CmdRegionNavComponents(string[] a)
     var mapReader = new TankReader(mapTank);
     using var terrainTank = TankFile.Open(rest[1]);
     var terrainReader = new TankReader(terrainTank);
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -3022,7 +3022,7 @@ static NavMesh LoadWorldNavMesh(string mapTankPath, string terrainTankPath, stri
     using var terrainTank = TankFile.Open(terrainTankPath);
     var terrainReader = new TankReader(terrainTank);
 
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -4178,7 +4178,7 @@ static int CmdWorldSeamAudit(string[] a)
     var mapReader = new TankReader(mapTank);
     using var terrainTank = TankFile.Open(a[1]);
     var terrainReader = new TankReader(terrainTank);
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -4300,7 +4300,7 @@ static List<(uint Guid, string Region, uint MeshGuid, Matrix4x4 World)> LoadWorl
     var mapReader = new TankReader(mapTank);
     using var terrainTank = TankFile.Open(terrainTankPath);
     var terrainReader = new TankReader(terrainTank);
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -4416,7 +4416,7 @@ static NavMesh LoadRegionNavMesh(string mapTankPath, string terrainTankPath, str
     if (regionPath.EndsWith('/')) regionPath = regionPath[..^1];
 
     var graph = RegionGraph.Load(mapReader.ExtractToMemory(regionPath + "/terrain_nodes/nodes.gas"));
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -4461,7 +4461,7 @@ static int CmdRegionLayoutFuzz(string[] a)
     using var terrainTank = TankFile.Open(a[1]);
     var terrainReader = new TankReader(terrainTank);
 
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -4529,7 +4529,7 @@ static int CmdRegionLoadFuzz(string[] a)
     using var terrainTank = TankFile.Open(a[1]);
     var terrainReader = new TankReader(terrainTank);
 
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -4667,7 +4667,7 @@ static int CmdRegionNeighbors(string[] a)
         else if (!pathByLeaf.ContainsKey(d)) unresolved.Add(d);
     }
 
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -4757,7 +4757,7 @@ static int CmdWorldLayout(string[] a)
 
     // Shared mesh index + SNO cache across every region: many tiles repeat, so
     // parsing each SNO once and reusing it keeps the whole-map layout cheap.
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -4878,7 +4878,7 @@ static int CmdRegionLayoutDiag(string[] a)
 
     var graph = RegionGraph.Load(mapReader.ExtractToMemory(regionPath + "/terrain_nodes/nodes.gas"));
 
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
@@ -7332,7 +7332,7 @@ static int CmdRegionDecalAudit(string[] a)
     using var terrainTank = TankFile.Open(a[1]);
     var terrainReader = new TankReader(terrainTank);
 
-    var meshIndex = SnoMeshIndex.Build(terrainReader);
+    var meshIndex = SnoMeshIndex.Build(mapReader, terrainReader);
     var snoCache = new Dictionary<uint, SnoModel?>();
     SnoModel? Resolve(uint meshGuid)
     {
