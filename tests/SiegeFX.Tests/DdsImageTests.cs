@@ -60,4 +60,30 @@ public class DdsImageTests
         var clear = DdsImage.Load(Dxt1(0, 0, uint.MaxValue)).GetRgba();
         Assert.Equal(new byte[] { 0, 0, 0, 0 }, clear[..4]);
     }
+
+    [Fact]
+    public void DecodesDxt3ExplicitAlpha()
+    {
+        var b = Header("DXT3", payload: 16);
+        b[128] = 0xF8; // pixel 0 alpha 8, pixel 1 alpha 15
+        b[136] = 0x1F; b[137] = 0x00; // blue endpoint, black second endpoint
+        var rgba = DdsImage.Load(b).GetRgba();
+        Assert.Equal(DdsFormat.Dxt3, DdsImage.Load(b).Format);
+        Assert.Equal(new byte[] { 0, 0, 255, 136 }, rgba[..4]);
+        Assert.Equal(255, rgba[7]);
+    }
+
+    [Fact]
+    public void DecodesDxt5InterpolatedAlpha()
+    {
+        var b = Header("DXT5", payload: 16);
+        b[128] = 255; b[129] = 0;
+        b[130] = 0x02; // pixel 0 alpha index 2, pixel 1 index 0
+        b[136] = 0xFF; b[137] = 0xFF; // white endpoint, black second endpoint
+        var img = DdsImage.Load(b);
+        var rgba = img.GetRgba();
+        Assert.Equal(DdsFormat.Dxt5, img.Format);
+        Assert.Equal(new byte[] { 255, 255, 255, 218 }, rgba[..4]);
+        Assert.Equal(255, rgba[7]);
+    }
 }

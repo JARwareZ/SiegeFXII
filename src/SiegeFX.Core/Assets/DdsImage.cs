@@ -7,6 +7,8 @@ namespace SiegeFX.Core.Assets;
 public enum DdsFormat
 {
     Dxt1,
+    Dxt3,
+    Dxt5,
 }
 
 /// <summary>
@@ -72,6 +74,8 @@ public sealed class DdsImage
         DdsFormat format = fourCC switch
         {
             "DXT1" => DdsFormat.Dxt1,
+            "DXT3" => DdsFormat.Dxt3,
+            "DXT5" => DdsFormat.Dxt5,
             _ => throw new InvalidDataException($"Unsupported DDS FourCC '{fourCC}'"),
         };
 
@@ -114,10 +118,21 @@ public sealed class DdsImage
 
     void DecodeBlock(ReadOnlySpan<byte> block, Span<byte> pixels)
     {
-        DecodeColorBlock(block, pixels);
+        switch (Format)
+        {
+            case DdsFormat.Dxt1:
+                DecodeColorBlock(block, pixels, dxt1: true);
+                break;
+            case DdsFormat.Dxt3:
+                DecodeDxt3(block, pixels);
+                break;
+            case DdsFormat.Dxt5:
+                DecodeDxt5(block, pixels);
+                break;
+        }
     }
 
-    static void DecodeColorBlock(ReadOnlySpan<byte> block, Span<byte> pixels)
+    static void DecodeColorBlock(ReadOnlySpan<byte> block, Span<byte> pixels, bool dxt1)
     {
         ushort c0 = BinaryPrimitives.ReadUInt16LittleEndian(block[..2]);
         ushort c1 = BinaryPrimitives.ReadUInt16LittleEndian(block[2..4]);
@@ -125,7 +140,7 @@ public sealed class DdsImage
         Expand565(c0, palette[..4]);
         Expand565(c1, palette[4..8]);
 
-        if (c0 <= c1)
+        if (dxt1 && c0 <= c1)
         {
             for (int i = 0; i < 3; i++)
                 palette[8 + i] = (byte)((palette[i] + palette[4 + i]) / 2);
@@ -152,6 +167,43 @@ public sealed class DdsImage
             int index = (int)((indices >> (i * 2)) & 3);
             palette.Slice(index * 4, 4).CopyTo(pixels.Slice(i * 4, 4));
         }
+    }
+
+    static void DecodeDxt3(ReadOnlySpan<byte> block, Span<byte> pixels)
+    {
+        DecodeColorBlock(block[8..], pixels, dxt1: false);
+        for (int i = 0; i < 16; i++)
+        {
+            int nibble = (block[i >> 1] >> ((i & 1) * 4)) & 0xF;
+            pixels[i * 4 + 3] = (byte)(nibble * 17);
+        }
+    }
+
+    static void DecodeDxt5(ReadOnlySpan<byte> block, Span<byte> pixels)
+    {
+        DecodeColorBlock(block[8..], pixels, dxt1: false);
+        byte a0 = block[0], a1 = block[1];
+        Span<byte> alpha = stackalloc byte[8];
+        alpha[0] = a0;
+        alpha[1] = a1;
+        if (a0 > a1)
+        {
+            for (int i = 2; i < 8; i++)
+                alpha[i] = (byte)(((8 - i) * a0 + (i - 1) * a1) / 7);
+        }
+        else
+        {
+            for (int i = 2; i < 6; i++)
+                alpha[i] = (byte)(((6 - i) * a0 + (i - 1) * a1) / 5);
+            alpha[6] = 0;
+            alpha[7] = 255;
+        }
+
+        ulong bits = 0;
+        for (int i = 0; i < 6; i++)
+            bits |= (ulong)block[2 + i] << (i * 8);
+        for (int i = 0; i < 16; i++)
+            pixels[i * 4 + 3] = alpha[(int)((bits >> (i * 3)) & 7)];
     }
 
     static void Expand565(ushort color, Span<byte> rgba)
