@@ -11438,6 +11438,77 @@ void main()
         catch { return null; }
     }
 
+    /// <summary>DS2 path window icon: decodes the DS2 logo DDS and renders
+    /// 256/64/48/32/16 square RGBA frames for the taskbar/titlebar.</summary>
+    private static Silk.NET.Core.RawImage[]? LoadDs2WindowIcons(string resourcesDir)
+    {
+        try
+        {
+            var objectsPath = System.IO.Path.Combine(resourcesDir, "Objects.ds2res");
+            if (!System.IO.File.Exists(objectsPath)) return null;
+            using var tank = TankFile.Open(objectsPath);
+            var reader = new TankReader(tank);
+            string? path = null;
+            foreach (var f in reader.ListFiles())
+            {
+                if (!f.EndsWith(".dds", StringComparison.OrdinalIgnoreCase)) continue;
+                if (f.EndsWith("/b_gui_el_ds2_logo.dds", StringComparison.OrdinalIgnoreCase)) { path = f; break; }
+                if (path is null && f.EndsWith("/b_gui_fe_mn_logo.dds", StringComparison.OrdinalIgnoreCase))
+                    path = f;
+            }
+            if (path is null) return null;
+            var bytes = reader.ExtractToMemory(path);
+            if (!SiegeFX.Core.Assets.DdsImage.IsDds(bytes)) return null;
+            var dds = SiegeFX.Core.Assets.DdsImage.Load(bytes);
+            var rgba = dds.GetRgba();
+            const int sz = 256;
+            var canvas = new byte[sz * sz * 4];
+            int fitW = Math.Min(sz, dds.Width);
+            int fitH = Math.Max(1, (int)MathF.Round(fitW * (float)dds.Height / dds.Width));
+            if (fitH > sz) { fitH = sz; fitW = Math.Max(1, (int)MathF.Round(fitH * (float)dds.Width / dds.Height)); }
+            int offX = (sz - fitW) / 2, offY = (sz - fitH) / 2;
+            for (int y = 0; y < fitH; y++)
+            for (int x = 0; x < fitW; x++)
+            {
+                int sx = x * dds.Width / fitW, sy = y * dds.Height / fitH;
+                int si = (sy * dds.Width + sx) * 4;
+                int di = ((offY + y) * sz + offX + x) * 4;
+                canvas[di] = rgba[si]; canvas[di + 1] = rgba[si + 1];
+                canvas[di + 2] = rgba[si + 2]; canvas[di + 3] = rgba[si + 3];
+            }
+            int[] sizes = { 256, 64, 48, 32, 16 };
+            var icons = new Silk.NET.Core.RawImage[sizes.Length];
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                int s = sizes[i];
+                var dst = new byte[s * s * 4];
+                for (int y = 0; y < s; y++)
+                for (int x = 0; x < s; x++)
+                {
+                    float sx = (x + 0.5f) * sz / s - 0.5f, sy = (y + 0.5f) * sz / s - 0.5f;
+                    int x0 = Math.Clamp((int)MathF.Floor(sx), 0, sz - 1), y0 = Math.Clamp((int)MathF.Floor(sy), 0, sz - 1);
+                    int x1 = Math.Min(x0 + 1, sz - 1), y1 = Math.Min(y0 + 1, sz - 1);
+                    float fx = Math.Clamp(sx - MathF.Floor(sx), 0f, 1f), fy = Math.Clamp(sy - MathF.Floor(sy), 0f, 1f);
+                    int di = (y * s + x) * 4;
+                    foreach (var (px, py, w) in new[] { (x0, y0, (1 - fx) * (1 - fy)), (x1, y0, fx * (1 - fy)),
+                                                       (x0, y1, (1 - fx) * fy), (x1, y1, fx * fy) })
+                    {
+                        int si = (py * sz + px) * 4;
+                        for (int c = 0; c < 4; c++) dst[di + c] += (byte)(canvas[si + c] * w);
+                    }
+                }
+                icons[i] = new Silk.NET.Core.RawImage(s, s, new Memory<byte>(dst));
+            }
+            Console.WriteLine($"[ds2] window icon: decoded '{path}' ({dds.Width}x{dds.Height})");
+            return icons;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[ds2] window icon: fallback to SiegeFX icon ({ex.Message})");
+            return null;
+        }
+    }
+
     private void OnLoad()
     {
         if (_diagMode) _diagBootStopwatch.Start();
@@ -11457,7 +11528,8 @@ void main()
         // OnLoad is followed by heavy world/asset boot before the loop starts
         // pumping, so we DECODE the frames here but APPLY them across the first
         // frames of the running loop (see _windowIconFramesLeft in OnUpdate).
-        _windowIcons = LoadWindowIcons();
+        _windowIcons = (_ds2ResourcesDir is not null ? LoadDs2WindowIcons(_ds2ResourcesDir) : null)
+            ?? LoadWindowIcons();
         _windowIconFramesLeft = _windowIcons is null ? 0 : 240;
 
         // Logging out of or shutting down Windows: what saves on close saves
