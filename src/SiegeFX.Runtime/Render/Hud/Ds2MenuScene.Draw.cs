@@ -8,12 +8,12 @@ internal sealed partial class Ds2MenuScene
     public void Draw(BarRenderer bars, TextRenderer text, IconRenderer icons, int vw, int vh, float dt)
     {
         _controller.Tick(dt);
-        var t = Ds2UiTransform.Fit(vw, vh);
-        int ts = Math.Max(1, (int)MathF.Round(t.Scale));
+        var layout = Ds2UiLayout.ForMenu(vw, vh);
+        int ts = Math.Max(1, (int)MathF.Round(layout.Scale));
         text.BeginPass();
         bars.DrawRect(vw, vh, 0, 0, vw, vh, new Vector4(0.02f, 0.01f, 0.01f, 1f));
         if (Tex(BackdropTexture) is { } bg)
-            icons.DrawIcon(vw, vh, bg, 0, 0, vw, vh, new Vector4(0.9f, 0.9f, 0.9f, 1f));
+            icons.DrawIcon(vw, vh, bg, 0, 0, vw, vh, White);
         foreach (var w in _doc.Widgets)
         {
             if (!Ds2MenuController.IsVisible(w)) continue;
@@ -28,40 +28,42 @@ internal sealed partial class Ds2MenuScene
                 }
                 var tex = Tex(texName);
                 if (tex is null) continue;
-                var r = t.Map(w.Rect);
+                var r = layout.Map(w);
                 int rw = (int)MathF.Round(r.Width), rh = (int)MathF.Round(r.Height);
                 if (rw <= 0 || rh <= 0) continue;
-                var uv = w.Uv ?? new Ds2UiRect(0, 0, 1, 1);
+                var uv = Ds2UiUv.ToVisualTopDown(w.Uv ?? Ds2UiUv.Full);
                 icons.DrawIcon(vw, vh, tex, (int)MathF.Round(r.X0), (int)MathF.Round(r.Y0),
                     rw, rh, White, uv.X0, uv.Y0, uv.X1, uv.Y1);
             }
             else if ((w.Kind is Ds2UiWidgetKind.Text or Ds2UiWidgetKind.TextBox)
                      && !string.IsNullOrEmpty(w.Text))
-                DrawWidgetText(w, text, t, ts, vw, vh);
+                DrawWidgetText(w, text, layout, ts, vw, vh);
         }
         var msg = _controller.Notice ?? _controller.ActiveHelpText;
-        if (!string.IsNullOrEmpty(msg)) DrawInfoBar(msg, text, t, ts, vw, vh);
+        if (!string.IsNullOrEmpty(msg)) DrawInfoBar(msg, text, layout, ts, vw, vh);
         text.EndPass();
     }
 
-    void DrawWidgetText(Ds2UiWidget w, TextRenderer text, Ds2UiTransform t, int ts, int vw, int vh)
+    void DrawWidgetText(Ds2UiWidget w, TextRenderer text, Ds2UiLayout layout, int ts, int vw, int vh)
     {
-        var box = t.Map(w.ParentButtonRect ?? w.Rect);
+        var box = layout.Map(w.ParentButtonRect ?? w.Rect);
         string fk = w.FontType ?? DefaultFont;
         string raw = w.Text!;
         int lineH = text.LineHeightOf(fk) * ts;
         if (w.Kind == Ds2UiWidgetKind.TextBox || text.MeasureWidth(fk, raw) * ts > box.Width)
         {
-            int maxW = Math.Max(1, (int)((box.Width - 6f * (float)t.Scale) / ts));
+            float wrapW = box.Width;
+            if (w.MaxWidth > 0) wrapW = MathF.Min(wrapW, w.MaxWidth * layout.Scale);
+            int maxW = Math.Max(1, (int)((wrapW - 6f * layout.Scale) / ts));
             var lines = Wrap(raw, fk, maxW, text);
-            float y = box.Y0 + 2f * t.Scale;
+            float y = box.Y0 + 2f * layout.Scale;
             foreach (var line in lines)
             {
                 int lw = text.MeasureWidth(fk, line) * ts;
                 float x = w.Justify == "center" ? box.X0 + (box.Width - lw) * 0.5f
                     : w.Justify == "right" ? box.X1 - lw : box.X0;
                 text.DrawString(fk, vw, vh, line, (int)MathF.Round(x), (int)MathF.Round(y), White, ts);
-                y += lineH + 2f * t.Scale;
+                y += lineH + 2f * layout.Scale;
             }
             return;
         }
@@ -72,13 +74,13 @@ internal sealed partial class Ds2MenuScene
         text.DrawString(fk, vw, vh, raw, (int)MathF.Round(tx), (int)MathF.Round(ty), White, ts);
     }
 
-    void DrawInfoBar(string message, TextRenderer text, Ds2UiTransform t, int ts, int vw, int vh)
+    void DrawInfoBar(string message, TextRenderer text, Ds2UiLayout layout, int ts, int vw, int vh)
     {
-        var bar = t.Map(_infoBar);
-        int maxW = Math.Max(1, (int)((bar.Width - 16f * (float)t.Scale) / ts));
+        var bar = layout.Map(_infoBar);
+        int maxW = Math.Max(1, (int)((bar.Width - 16f * layout.Scale) / ts));
         var lines = Wrap(message, InfoFont, maxW, text);
         int lineH = text.LineHeightOf(InfoFont) * ts;
-        float totalH = lines.Count * lineH + (lines.Count - 1) * 2f * t.Scale;
+        float totalH = lines.Count * lineH + (lines.Count - 1) * 2f * layout.Scale;
         float y = bar.Y0 + (bar.Height - totalH) * 0.5f;
         foreach (var line in lines)
         {
@@ -86,7 +88,7 @@ internal sealed partial class Ds2MenuScene
             text.DrawString(InfoFont, vw, vh, line,
                 (int)MathF.Round(bar.X0 + (bar.Width - lw) * 0.5f),
                 (int)MathF.Round(y), White, ts);
-            y += lineH + 2f * t.Scale;
+            y += lineH + 2f * layout.Scale;
         }
     }
 

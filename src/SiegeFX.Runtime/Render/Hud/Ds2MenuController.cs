@@ -47,11 +47,10 @@ internal sealed class Ds2MenuController
         SelectedIndex >= 0 && SelectedIndex < _buttons.Count ? _buttons[SelectedIndex] : null;
     private string? MouseHitName(float px, float py, int viewportW, int viewportH)
     {
-        var t = Ds2UiTransform.Fit(viewportW, viewportH);
-        var (ax, ay) = t.Unmap(px, py);
+        var layout = Ds2UiLayout.ForMenu(viewportW, viewportH);
         // Topmost (last drawn) actionable button wins.
         for (int i = _buttons.Count - 1; i >= 0; i--)
-            if (_buttons[i].Rect.Contains(ax, ay)) return _buttons[i].Name;
+            if (layout.Contains(_buttons[i], px, py)) return _buttons[i].Name;
         return null;
     }
     public void UpdateMouse(float px, float py, int viewportW, int viewportH)

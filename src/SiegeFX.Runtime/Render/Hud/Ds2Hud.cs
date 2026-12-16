@@ -109,12 +109,11 @@ internal sealed partial class Ds2Hud : IDisposable
     {
         widget = null;
         if (vw <= 0 || vh <= 0) return false;
-        var t = Ds2UiTransform.Fit(vw, vh);
-        var (ax, ay) = t.Unmap(px, py);
+        var layout = Ds2UiLayout.ForHud(vw, vh);
         for (int i = _dataBarActions.Count - 1; i >= 0; i--)
-            if (_dataBarActions[i].Rect.Contains(ax, ay)) { widget = _dataBarActions[i]; return true; }
+            if (layout.Contains(_dataBarActions[i], px, py)) { widget = _dataBarActions[i]; return true; }
         for (int i = _awpActions.Count - 1; i >= 0; i--)
-            if (_awpActions[i].Rect.Contains(ax, ay)) { widget = _awpActions[i]; return true; }
+            if (layout.Contains(_awpActions[i], px, py)) { widget = _awpActions[i]; return true; }
         return false;
     }
     public void UpdateHover(int vw, int vh, int px, int py)

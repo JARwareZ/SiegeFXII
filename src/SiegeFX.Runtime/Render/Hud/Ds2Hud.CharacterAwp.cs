@@ -12,7 +12,7 @@ internal sealed partial class Ds2Hud
         GlTexture? portrait, float hpFrac, float mpFrac, float xpFrac, int activeSlot,
         GlTexture? slot1, GlTexture? slot2, GlTexture? slot3, GlTexture? slot4)
     {
-        var t = Ds2UiTransform.Fit(vw, vh);
+        var layout = Ds2UiLayout.ForHud(vw, vh);
         var slotIcons = new[] { slot1, slot2, slot3, slot4 };
         foreach (var w in _awp.Widgets)
         {
@@ -21,7 +21,7 @@ internal sealed partial class Ds2Hud
             if (!AwpWidgetVisible(w)) continue;
             if (w.Name.StartsWith("awp_itemslot_portrait_1", StringComparison.Ordinal))
             {
-                DrawAwpPortrait(icons, vw, vh, t, w, portrait);
+                DrawAwpPortrait(icons, vw, vh, layout, w, portrait);
                 continue;
             }
             if (w.Kind == Ds2UiWidgetKind.RadioButton
@@ -30,8 +30,8 @@ internal sealed partial class Ds2Hud
             {
                 if (slotIcons[slot] is { } ico)
                 {
-                    var r = t.Map(w.Rect);
-                    int inset = Math.Max(1, (int)MathF.Round(2f * t.Scale));
+                    var r = layout.Map(w);
+                    int inset = Math.Max(1, (int)MathF.Round(2f * layout.Scale));
                     icons.DrawIcon(vw, vh, ico,
                         (int)MathF.Round(r.X0) + inset, (int)MathF.Round(r.Y0) + inset,
                         Math.Max(1, (int)MathF.Round(r.Width) - 2 * inset),
@@ -46,11 +46,11 @@ internal sealed partial class Ds2Hud
                     : w.Name == "awp_status_mana_1" ? mpFrac
                     : w.Name == "status_bar_level_1" ? xpFrac : null;
                 if (frac is { } f)
-                    DrawClippedTex(icons, vw, vh, w.Texture, w.Rect, t, w.Uv ?? FullUv,
+                    DrawClippedTex(icons, vw, vh, w.Texture, w, layout,
                         f, new Vector4(1f, 1f, 1f, w.Alpha));
                 else
-                    DrawTex(icons, vw, vh, w.Texture, w.Rect, t,
-                        new Vector4(1f, 1f, 1f, w.Alpha), w.Uv ?? FullUv);
+                    DrawTex(icons, vw, vh, w.Texture, w, layout,
+                        new Vector4(1f, 1f, 1f, w.Alpha));
                 continue;
             }
             if (string.IsNullOrEmpty(w.Texture)) continue;
@@ -59,8 +59,8 @@ internal sealed partial class Ds2Hud
                 texName = w.DownTexture;
             else if (string.Equals(HoveredName, w.Name, StringComparison.Ordinal) && w.HoverTexture is not null)
                 texName = w.HoverTexture;
-            DrawTex(icons, vw, vh, texName, w.Rect, t,
-                new Vector4(1f, 1f, 1f, w.Alpha), w.Uv ?? FullUv);
+            DrawTex(icons, vw, vh, texName, w, layout,
+                new Vector4(1f, 1f, 1f, w.Alpha));
         }
         // Active quick-slot selection frame on top of its slot.
         if (activeSlot >= 0 && activeSlot < 4)
@@ -69,16 +69,16 @@ internal sealed partial class Ds2Hud
             var sel = _awp.Widgets.FirstOrDefault(w => w.Kind == Ds2UiWidgetKind.SelectionTexture
                 && string.Equals(w.ParentName, parent, StringComparison.OrdinalIgnoreCase));
             if (sel is not null)
-                DrawTex(icons, vw, vh, sel.Texture, sel.Rect, t,
-                    new Vector4(1f, 1f, 1f, sel.Alpha), sel.Uv ?? FullUv);
+                DrawTex(icons, vw, vh, sel.Texture, sel, layout,
+                    new Vector4(1f, 1f, 1f, sel.Alpha));
         }
     }
 
-    void DrawAwpPortrait(IconRenderer icons, int vw, int vh, Ds2UiTransform t,
+    void DrawAwpPortrait(IconRenderer icons, int vw, int vh, Ds2UiLayout layout,
         Ds2UiWidget w, GlTexture? portrait)
     {
         if (portrait is null) return;
-        var r = t.Map(w.Rect);
+        var r = layout.Map(w);
         int x = (int)MathF.Round(r.X0), y = (int)MathF.Round(r.Y0);
         int ww = (int)MathF.Round(r.Width), hh = (int)MathF.Round(r.Height);
         if (ww <= 0 || hh <= 0) return;
