@@ -277,8 +277,9 @@ public static class DsInstallLocator
         catch { return Array.Empty<string>(); }
     }
 
-    /// <summary>The tank files (.dsres / .dsmap / .dsmod) under an install's
-    /// Resources and Maps folders, de-duplicated and sorted by name.</summary>
+    /// <summary>The tank files under an install's Resources and Maps folders,
+    /// de-duplicated and sorted by name. Covers DS1 (.dsres/.dsmap/.dsmod) and
+    /// DS2 (.ds2res/.ds2map).</summary>
     public static IReadOnlyList<string> FindTanks(string installPath)
     {
         var found = new List<string>();
@@ -286,7 +287,7 @@ public static class DsInstallLocator
         {
             var dir = Path.Combine(installPath, sub);
             if (!Directory.Exists(dir)) continue;
-            foreach (var pattern in new[] { "*.dsres", "*.dsmap", "*.dsmod" })
+            foreach (var pattern in new[] { "*.dsres", "*.dsmap", "*.dsmod", "*.ds2res", "*.ds2map" })
                 found.AddRange(Directory.EnumerateFiles(dir, pattern, SearchOption.AllDirectories));
         }
         found.Sort(StringComparer.OrdinalIgnoreCase);
