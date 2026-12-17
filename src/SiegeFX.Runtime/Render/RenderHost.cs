@@ -12028,6 +12028,8 @@ void main()
                     // a chat or trade doesn't double up into the pause menu.
                     else if (_vendor.IsOpen) CloseVendorPanels();
                     else if (_dialogue.IsOpen) { _dialogue.Close(); _ds2DialogueKey = ""; }
+                    else if (Ds2CharacterUiReady && Ds2CharacterOpen)
+                        CloseDs2CharacterScreens();
                     // Phase 24-MAINMENU step 5+6-FOLD — pause menu is a
                     // gameplay-stack overlay with Save / Load / Resume; in
                     // boot mode there's no loaded world to act on, so Esc
@@ -12053,13 +12055,47 @@ void main()
                 // Force Cast Spell could never fire from the keyboard.
                 else if (Is("character_sheet"))
                 {
-                    // Player's own sheet: switch back from a companion sheet, else toggle.
-                    if (_paperdollTargetIndex != 0) { _paperdollTargetIndex = 0; _charPanelOpen = true; }
-                    else _charPanelOpen = !_charPanelOpen;
-                    _audio?.Play(SfxGuiInventory);
+                    if (Ds2CharacterUiReady)
+                    {
+                        if (_paperdollTargetIndex != 0)
+                        {
+                            _paperdollTargetIndex = 0;
+                            _charPanelOpen = true;
+                            _ds2Character!.SetTab(Ds2CharacterTab.Inventory);
+                        }
+                        else if (Ds2CharacterOpen) CloseDs2CharacterScreens();
+                        else
+                        {
+                            _charPanelOpen = true;
+                            _ds2Character!.SetTab(Ds2CharacterTab.Inventory);
+                        }
+                        _audio?.Play(SfxGuiInventory);
+                    }
+                    else
+                    {
+                        // Player's own sheet: switch back from a companion sheet, else toggle.
+                        if (_paperdollTargetIndex != 0) { _paperdollTargetIndex = 0; _charPanelOpen = true; }
+                        else _charPanelOpen = !_charPanelOpen;
+                        _audio?.Play(SfxGuiInventory);
+                    }
                 }
                 // Phase 21-SC-SPELL-A: Spell Book pane (authored [magic] = b).
-                else if (Is("magic")) { _spellBookOpen = !_spellBookOpen; _audio?.Play(SfxGuiSpellBook); }
+                else if (Is("magic"))
+                {
+                    if (Ds2CharacterUiReady)
+                    {
+                        if (_spellBookOpen && _ds2Character!.Tab == Ds2CharacterTab.SpellBook)
+                            CloseDs2CharacterScreens();
+                        else
+                        {
+                            _charPanelOpen = true;
+                            _spellBookOpen = true;
+                            _ds2Character!.SetTab(Ds2CharacterTab.SpellBook);
+                        }
+                    }
+                    else _spellBookOpen = !_spellBookOpen;
+                    _audio?.Play(SfxGuiSpellBook);
+                }
                 // SC-COMMANDS — authored default (input_bindings.gas
                 // [field_commands] input = key_f): F shows/hides the Field
                 // Commands cluster. The old dev formation-cycle hook moved
@@ -12185,6 +12221,21 @@ void main()
                 //     vertical toggle on the paperdoll, INFORAIL-F).
                 else if (Is("inventory"))
                 {
+                    if (Ds2CharacterUiReady)
+                    {
+                        if (Ds2CharacterOpen) CloseDs2CharacterScreens();
+                        else
+                        {
+                            _paperdollTargetIndex = 0;
+                            _charPanelOpen = true;
+                            _inventoryOpen = true;
+                            _ds2Character!.SetTab(Ds2CharacterTab.Inventory);
+                            OpenAllPartyInventories();
+                        }
+                        _audio?.Play(SfxGuiInventory);
+                    }
+                    else
+                    {
                     bool anyOpen = _charPanelOpen || _inventoryOpen ||
                                   (_spellBookOpen && _spellbookOpenedWithI);
                     if (anyOpen)
@@ -12211,6 +12262,7 @@ void main()
                         }
                     }
                     _audio?.Play(SfxGuiInventory);
+                    }
                 }
                 // SC-COMMANDS — authored defaults (input_bindings.gas):
                 //   J      [toggle_quest_log]      "Journal"
@@ -15465,9 +15517,23 @@ void main()
             case "activatemultiinventories$":
             case "toggle_inventory":
                 _paperdollTargetIndex = 0;
-                _inventoryOpen = !_inventoryOpen;
-                _charPanelOpen = _inventoryOpen || _charPanelOpen;
-                if (_inventoryOpen) OpenAllPartyInventories();
+                if (Ds2CharacterUiReady)
+                {
+                    if (_inventoryOpen) CloseDs2CharacterScreens();
+                    else
+                    {
+                        _charPanelOpen = true;
+                        _inventoryOpen = true;
+                        _ds2Character!.SetTab(Ds2CharacterTab.Inventory);
+                        OpenAllPartyInventories();
+                    }
+                }
+                else
+                {
+                    _inventoryOpen = !_inventoryOpen;
+                    _charPanelOpen = _inventoryOpen || _charPanelOpen;
+                    if (_inventoryOpen) OpenAllPartyInventories();
+                }
                 _audio?.Play(SfxGuiInventory); break;
             case "labels_on":
             case "labels_off":
@@ -15488,6 +15554,17 @@ void main()
                 if (_ds2Hud is not null) _ds2Hud.RadarLarge = false; break;
             case "character":
                 if (_cursorItem is not null) TryTransferCursorItemToMember(0);
+                else if (Ds2CharacterUiReady)
+                {
+                    if (Ds2CharacterOpen) CloseDs2CharacterScreens();
+                    else
+                    {
+                        _paperdollTargetIndex = 0;
+                        _charPanelOpen = true;
+                        _ds2Character!.SetTab(Ds2CharacterTab.Inventory);
+                    }
+                    _audio?.Play(SfxGuiInventory);
+                }
                 else
                 {
                     if (_paperdollTargetIndex != 0) { _paperdollTargetIndex = 0; _charPanelOpen = true; }

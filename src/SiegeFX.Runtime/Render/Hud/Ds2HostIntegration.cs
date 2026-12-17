@@ -13,6 +13,18 @@ public sealed partial class RenderHost
     private Ds2SkillPage _ds2SkillPage = Ds2SkillPage.Melee;
     private bool _ds2CharacterModelView;
 
+    private bool Ds2CharacterUiReady =>
+        UsesDs2Hud && _ds2Character is not null && EnsureDs2PanelRenderer() is not null;
+
+    private void CloseDs2CharacterScreens()
+    {
+        _charPanelOpen = false;
+        _inventoryOpen = false;
+        _spellBookOpen = false;
+        _openInventoryMembers.Clear();
+        _ds2Character?.SetTab(Ds2CharacterTab.Inventory);
+    }
+
     private void CloseVendorPanels()
     {
         _vendor.Close();
