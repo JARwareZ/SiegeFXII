@@ -58,4 +58,42 @@ public class Ds2HostAdaptersTests
             Ds2HostAdapters.Ds1SpellSlotFor(7));
         Assert.Equal(10, Ds2HostAdapters.BuildSpellSlots(null).Count);
     }
+
+    [Fact]
+    public void BuildsDs2DialogueSnapshotAndSharesAcceptRules()
+    {
+        var panel = new DialoguePanel();
+        var conv = new ConversationDef
+        {
+            Key = "test",
+            Nodes = new[]
+            {
+                new DialogueNode { Order = 0, Text = "Hello.", Choice = "more" },
+                new DialogueNode
+                {
+                    Order = 1, Text = "Join me?", Choice = "potential_member",
+                    IsQuestDialog = true, ActivateQuest = "quest_join",
+                },
+            },
+        };
+        panel.Open("Spear", conv);
+        var first = Ds2HostAdapters.BuildDialogueState(panel, soundOff: true);
+        Assert.Equal("Spear", first.SpeakerName);
+        Assert.Equal("Hello.", first.Body);
+        Assert.True(first.ShowMore);
+        Assert.False(first.ShowEnd);
+        Assert.Empty(first.Replies);
+        Assert.True(first.SoundOff);
+
+        panel.AdvanceFromUi();
+        var fork = Ds2HostAdapters.BuildDialogueState(panel);
+        Assert.Equal(new[] { "Accept", "Decline" }, fork.Replies);
+        Assert.False(fork.ShowMore);
+        Assert.True(panel.VisibleNode!.IsRecruitOffer);
+
+        panel.AcceptNode();
+        Assert.False(panel.IsOpen);
+        Assert.Equal("quest_join", panel.ConsumePendingQuestActivation());
+        Assert.True(panel.ConsumePendingRecruit());
+    }
 }

@@ -28,6 +28,11 @@ namespace SiegeFX.Runtime.Render.Hud;
 public sealed class DialoguePanel
 {
     public bool IsOpen { get; private set; }
+    public string SpeakerName { get; private set; } = "";
+    public DialogueNode? VisibleNode => CurrentNode;
+    public int NodeIndex => _index;
+    public int NodeCount => _conv?.Nodes.Count ?? 0;
+    public bool IsLastNode => _conv is null || _index >= _conv.Nodes.Count - 1;
     public string? PendingQuestActivation { get; private set; }
 
     /// <summary>Phase 26 — set true when the player hits Accept on a recruit
@@ -103,7 +108,7 @@ public sealed class DialoguePanel
     /// identifies the speaker).</summary>
     public void Open(string speakerName, ConversationDef conv)
     {
-        _ = speakerName;
+        SpeakerName = speakerName ?? "";
         _conv = conv;
         _index = 0;
         _scroll = 0;
@@ -256,25 +261,8 @@ public sealed class DialoguePanel
 
         if (node is { IsChoiceFork: true })
         {
-            if (_accept.Release(px, py))
-            {
-                PendingQuestActivation = node.ActivateQuest;
-                // Phase 26 — recruit offer accepted: flag it so the host adds
-                // the speaker to the party. A join node can also carry
-                // activate_quest (Gyorn's join fires quest_gyorn_seek_overseer),
-                // so both hooks fire off the one Accept.
-                if (node.IsRecruitOffer) PendingRecruit = true;
-                // SC-PACKMULE — mule sale accepted: the host stables one in.
-                if (node.IsPackmuleOffer) PendingPackmule = true;
-                LastQuestConversation = _conv; // snapshot before Close() nulls it
-                Close();
-                return true;
-            }
-            if (_decline.Release(px, py))
-            {
-                AdvanceToDeclineTail();
-                return true;
-            }
+            if (_accept.Release(px, py)) { AcceptNode(); return true; }
+            if (_decline.Release(px, py)) { DeclineNode(); return true; }
         }
         else if (node is { Choice: "more" })
         {
@@ -285,6 +273,36 @@ public sealed class DialoguePanel
             if (_continue.Release(px, py)) { Advance(); return true; }
         }
         return true; // consume the up-event regardless so it doesn't fall through
+    }
+
+    /// <summary>Accept the current choice fork (quest activation, recruit or
+    /// packmule offer). Shared by the DS1 mouse path and the DS2 screen
+    /// adapter so both drive the exact same pending flags and close rule.</summary>
+    public void AcceptNode()
+    {
+        if (CurrentNode is not { IsChoiceFork: true } node) return;
+        PendingQuestActivation = node.ActivateQuest;
+        if (node.IsRecruitOffer) PendingRecruit = true;
+        if (node.IsPackmuleOffer) PendingPackmule = true;
+        LastQuestConversation = _conv;
+        Close();
+    }
+
+    /// <summary>Decline the current choice fork and jump to the authored
+    /// no-order tail, matching the DS1 mouse path.</summary>
+    public void DeclineNode() => AdvanceToDeclineTail();
+
+    /// <summary>Advance one node from a DS2 screen intent.</summary>
+    public void AdvanceFromUi() => Advance();
+
+    /// <summary>Replay the current conversation from its first node.</summary>
+    public void ResetDialogue()
+    {
+        if (_conv is null || _conv.Nodes.Count == 0) { Close(); return; }
+        _index = 0;
+        _scroll = 0;
+        CancelAllPresses();
+        NoteNodeShown();
     }
 
     private void Advance()

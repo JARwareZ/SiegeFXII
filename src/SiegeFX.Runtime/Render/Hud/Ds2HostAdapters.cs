@@ -114,6 +114,34 @@ internal static class Ds2HostAdapters
         return slots;
     }
 
+    /// <summary>Build the DS2 dialogue snapshot from the existing DS1
+    /// dialogue tree node without changing any host rule.</summary>
+    public static Ds2DialogueState BuildDialogueState(DialoguePanel panel,
+        bool soundOff = false, string? portraitTexture = null,
+        string? replyPortraitTexture = null)
+    {
+        var node = panel.VisibleNode;
+        bool fork = node is { IsChoiceFork: true };
+        bool last = panel.IsLastNode;
+        var replies = fork
+            ? (IReadOnlyList<string>)new[] { "Accept", "Decline" }
+            : Array.Empty<string>();
+        return new Ds2DialogueState
+        {
+            SpeakerName = panel.SpeakerName,
+            Body = node?.Text ?? "",
+            Replies = replies,
+            ShowMore = !fork && !last,
+            ShowEnd = !fork && last,
+            ShowReplay = false,
+            ShowStop = false,
+            ShowOptions = true,
+            SoundOff = soundOff,
+            PortraitTexture = portraitTexture,
+            ReplyPortraitTexture = replyPortraitTexture,
+        };
+    }
+
     /// <summary>Map a DS2 spellbook row back to the existing DS1 slot kind
     /// for drag/drop: 0=Active1, 1=Active2, the rest Placed[i-2].</summary>
     public static (SpellBookPanel.SlotKind Kind, int Index) Ds1SpellSlotFor(int ds2Slot) =>
