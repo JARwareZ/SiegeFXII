@@ -55,6 +55,11 @@ public sealed partial class RenderHost : IDisposable
     // DS2 in-game HUD (data_bar + character_awp) on the DS2 play path.
     private Hud.Ds2Hud? _ds2Hud;
     private bool _ds2HudTried;
+    // Authentic DS2 modal panels (GAS chrome + DS2 textures/fonts).
+    private Hud.Ds2PanelRenderer? _ds2PanelRenderer;
+    private Hud.Ds2InGameMenu? _ds2InGameMenu;
+    private bool _ds2PanelsTried;
+    private (string L1, string L2)? _ds2PauseNotice;
 
     // Phase 10e — play-region mode. Populated by LoadPlayActors from a spawned ActorSpawner;
     // OnUpdate ticks the runtime + drains the bus each 20 Hz step, OnRender issues a skinned
@@ -7091,6 +7096,7 @@ public sealed partial class RenderHost : IDisposable
         bool saved = MpSaveCharacter(why);
         SiegeFX.Core.Net.NetLog.Info($"in-region: the game is over ({why})");
         _pauseMenu.ShowNotice(line1, saved ? "YOUR CHARACTER IS SAVED." : "YOUR LAST SAVED CHARACTER IS KEPT.");
+        _ds2PauseNotice = (line1, saved ? "YOUR CHARACTER IS SAVED." : "YOUR LAST SAVED CHARACTER IS KEPT.");
     }
 
     // Client: placed beside the host once, as soon as the host's pose is known.
@@ -12663,7 +12669,16 @@ void main()
                 // a button doesn't also retarget the follower behind the panel.
                 if (_pauseMenu.IsOpen && btn == MouseButton.Left)
                 {
-                    _pauseMenu.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } pR && _ds2InGameMenu is not null)
+                    {
+                        var fb = _window.FramebufferSize;
+                        var mp = MousePx(m);
+                        _ds2InGameMenu.OnMouseDown(pR, fb.X, fb.Y, mp.X, mp.Y,
+                            _pauseMenu.ConfirmingExit, _pauseMenu.ShowingNotice,
+                            _pauseMenu.SaveLoadDisabled);
+                    }
+                    else
+                        _pauseMenu.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y);
                     return;
                 }
                 // Phase 20d — vendor trade overlay; same modal rules as dialogue.
@@ -13943,7 +13958,28 @@ void main()
                 }
                 if (_pauseMenu.IsOpen && btn == MouseButton.Left)
                 {
-                    HandleInGameMenuAction(_pauseMenu.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y));
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } pR && _ds2InGameMenu is not null)
+                    {
+                        var fb = _window.FramebufferSize;
+                        var mp = MousePx(m);
+                        var res = _ds2InGameMenu.OnMouseUp(pR, fb.X, fb.Y, mp.X, mp.Y,
+                            _pauseMenu.ConfirmingExit, _pauseMenu.ShowingNotice,
+                            _pauseMenu.SaveLoadDisabled);
+                        switch (res)
+                        {
+                            case Hud.Ds2InGameMenuResult.Resume:   HandleInGameMenuAction(PauseMenu.Action.Resume); break;
+                            case Hud.Ds2InGameMenuResult.Options:  HandleInGameMenuAction(PauseMenu.Action.Options); break;
+                            case Hud.Ds2InGameMenuResult.SaveGame: HandleInGameMenuAction(PauseMenu.Action.SaveGame); break;
+                            case Hud.Ds2InGameMenuResult.LoadGame: HandleInGameMenuAction(PauseMenu.Action.LoadGame); break;
+                            case Hud.Ds2InGameMenuResult.ExitGame: HandleInGameMenuAction(PauseMenu.Action.ExitGame); break;
+                            case Hud.Ds2InGameMenuResult.ExitConfirmed: HandleInGameMenuAction(PauseMenu.Action.ExitConfirmed); break;
+                            case Hud.Ds2InGameMenuResult.CancelConfirm:
+                                if (_pauseMenu.ConfirmingExit) _pauseMenu.Toggle();
+                                break;
+                        }
+                    }
+                    else
+                        HandleInGameMenuAction(_pauseMenu.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y));
                     return;
                 }
                 // Phase 20d — vendor LMB-up. Resolve the press to a Buy/Sell
@@ -14193,7 +14229,18 @@ void main()
                 // Phase 15d — feed the pause menu so its buttons can light up on
                 // hover. Cheap rect tests; no-op when the menu is closed.
                 if (_pauseMenu.IsOpen)
-                    _pauseMenu.OnMouseMove((int)pos.X, (int)pos.Y);
+                {
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } pR && _ds2InGameMenu is not null)
+                    {
+                        var fb = _window.FramebufferSize;
+                        var mp = ToFramebufferPx(pos);
+                        _ds2InGameMenu.OnMouseMove(pR, fb.X, fb.Y, mp.X, mp.Y,
+                            _pauseMenu.ConfirmingExit, _pauseMenu.ShowingNotice,
+                            _pauseMenu.SaveLoadDisabled);
+                    }
+                    else
+                        _pauseMenu.OnMouseMove((int)pos.X, (int)pos.Y);
+                }
                 if (_saveDialog.IsOpen)
                 {
                     var fb = _window.FramebufferSize;
@@ -14780,6 +14827,34 @@ void main()
         try { _ds2Hud = new Hud.Ds2Hud(_gl, _playResolver); }
         catch (Exception ex) { Console.Error.WriteLine($"[ds2-hud] init failed: {ex.Message}"); }
         return _ds2Hud;
+    }
+
+    private Hud.Ds2PanelRenderer? EnsureDs2PanelRenderer()
+    {
+        if (_ds2PanelRenderer is not null || _ds2PanelsTried || _gl is null || _playResolver is null)
+            return _ds2PanelRenderer;
+        _ds2PanelsTried = true;
+        try
+        {
+            _ds2PanelRenderer = new Hud.Ds2PanelRenderer(_gl, _playResolver);
+            _ds2InGameMenu = new Hud.Ds2InGameMenu(_ds2PanelRenderer);
+            PrepareDs2PanelFonts();
+            Console.WriteLine($"[ds2-ui] renderer ready: {_ds2PanelRenderer.TextureCount} cached DS2 textures, " +
+                              $"{_ds2PanelRenderer.FontCount} DS2 fonts");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[ds2-ui] init failed: {ex.Message}");
+        }
+        return _ds2PanelRenderer;
+    }
+
+    private void PrepareDs2PanelFonts()
+    {
+        if (_ds2PanelRenderer is null || _textRenderer is null) return;
+        var docs = new List<Hud.Ds2PanelDocument>();
+        if (_ds2InGameMenu is not null) docs.AddRange(_ds2InGameMenu.Documents);
+        _ds2PanelRenderer.PrepareText(_textRenderer, docs);
     }
 
     private void OnDs2HudClick(string widget, string action)
@@ -44228,7 +44303,24 @@ void main()
             // backdrop dims the inventory grid too — pause is the topmost UI.
             if (_pauseMenu.IsOpen && _barRenderer is not null)
             {
-                _pauseMenu.Draw(_barRenderer, _textRenderer!, _iconRenderer, TryGetGuiTexture, size.X, size.Y);
+                bool ds2Pause = false;
+                Hud.Ds2PanelRenderer? pRenderer = null;
+                if (UsesDs2Hud)
+                {
+                    pRenderer = EnsureDs2PanelRenderer();
+                    ds2Pause = pRenderer is not null && _ds2InGameMenu is not null;
+                }
+                if (ds2Pause)
+                {
+                    _ds2InGameMenu!.Draw(pRenderer!, _iconRenderer, _textRenderer, size.X, size.Y,
+                        _pauseMenu.ConfirmingExit, _pauseMenu.ShowingNotice,
+                        _ds2PauseNotice?.L1, _ds2PauseNotice?.L2, _pauseMenu.ExitConfirmLines,
+                        _pauseMenu.SaveLoadDisabled);
+                }
+                else
+                {
+                    _pauseMenu.Draw(_barRenderer, _textRenderer!, _iconRenderer, TryGetGuiTexture, size.X, size.Y);
+                }
             }
             // DS1 Save Game window + Adventurer's Handbook — self-contained
             // modals opened from the pause menu / F12. Drawn above pause so
@@ -45518,6 +45610,8 @@ void main()
         _fragAssets.Clear();
         _ds2Hud?.Dispose();
         _ds2Hud = null;
+        _ds2PanelRenderer?.Dispose();
+        _ds2PanelRenderer = null;
         _textRenderer?.Dispose();
         _barRenderer?.Dispose();
         _iconRenderer?.Dispose();
