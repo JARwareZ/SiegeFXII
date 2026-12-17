@@ -592,6 +592,13 @@ public sealed class QuestLogPanel
 
     // ─── data helpers ─────────────────────────────────────────────────────
 
+    /// <summary>DS2 journal primary/secondary tab classification. DS1's
+    /// campaign journal ships one authored list, so catalog entries stay
+    /// primary until a quest definition marks a side objective.</summary>
+    public static bool IsSecondaryQuest(QuestEntry entry) =>
+        entry.Key.Contains("secondary", StringComparison.OrdinalIgnoreCase)
+        || entry.Key.Contains("side_quest", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Listbox order — active quests first, then completed/failed,
     /// each group in journal insertion order.</summary>
     static List<QuestEntry> BuildEntries(QuestJournal journal)

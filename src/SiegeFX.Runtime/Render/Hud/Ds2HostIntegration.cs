@@ -5,8 +5,21 @@ namespace SiegeFX.Runtime.Render;
 public sealed partial class RenderHost
 {
     private Hud.Ds2CharacterScreen? _ds2Character;
+    private Hud.Ds2JournalScreen? _ds2Journal;
     private Ds2SkillPage _ds2SkillPage = Ds2SkillPage.Melee;
     private bool _ds2CharacterModelView;
+
+    private void CloseDs2Journal()
+    {
+        _questLogOpen = false;
+        _ds2Journal?.ConsumeCloseRequest();
+    }
+
+    private void OpenDs2JournalIfReady()
+    {
+        if (!UsesDs2Hud || EnsureDs2PanelRenderer() is null || _ds2Journal is null) return;
+        _ds2Journal.Open();
+    }
 
     private void HandleDs2CharacterClick(Ds2CharacterClick click)
     {

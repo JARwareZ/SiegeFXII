@@ -11686,6 +11686,33 @@ void main()
                 // Esc isn't trapped — gives the user a back-out path even
                 // though there's no formal "creator pause" state.
                 if (_creator.IsOpen) return;
+                if (_questLogOpen && UsesDs2Hud && _progression is not null
+                    && EnsureDs2PanelRenderer() is not null && _ds2Journal is not null
+                    && key switch
+                    {
+                        Key.Escape => true, Key.Up => true, Key.Down => true,
+                        Key.Left => true, Key.Right => true,
+                        Key.Enter => true, Key.KeypadEnter => true,
+                        Key.PageUp => true, Key.PageDown => true,
+                        Key.Backspace => true, _ => false,
+                    })
+                {
+                    var jk = key switch
+                    {
+                        Key.Escape => Ds2JournalKey.Escape,
+                        Key.Up => Ds2JournalKey.Up,
+                        Key.Down => Ds2JournalKey.Down,
+                        Key.Left => Ds2JournalKey.Left,
+                        Key.Right => Ds2JournalKey.Right,
+                        Key.Enter or Key.KeypadEnter => Ds2JournalKey.Enter,
+                        Key.PageUp => Ds2JournalKey.PageUp,
+                        Key.PageDown => Ds2JournalKey.PageDown,
+                        _ => Ds2JournalKey.Backspace,
+                    };
+                    var ds2JournalResult = _ds2Journal.OnKey(jk, _progression.Journal);
+                    if (ds2JournalResult.Action == Ds2JournalAction.Close) CloseDs2Journal();
+                    return;
+                }
                 // Save Game window owns the keyboard while open: Backspace edits
                 // the name box, Enter confirms the save (== clicking Save),
                 // Escape backs out. Every other world hotkey is suppressed so
@@ -12180,7 +12207,11 @@ void main()
                 {
                     if (!_bootMode) OpenLoadDialog(mainMenuStyle: false);
                 }
-                else if (Is("toggle_quest_log")) _questLogOpen = !_questLogOpen;
+                else if (Is("toggle_quest_log"))
+                {
+                    if (!_questLogOpen) OpenDs2JournalIfReady();
+                    _questLogOpen = !_questLogOpen;
+                }
                 else if (Is("toggle_mini_map"))
                 {
                     ToggleMegaMap();
@@ -12859,7 +12890,15 @@ void main()
                     && (btn == MouseButton.Left || btn == MouseButton.Right))
                 {
                     int mx = (int)MousePx(m).X, my = (int)MousePx(m).Y;
-                    if (btn == MouseButton.Left
+                    if (btn == MouseButton.Left && UsesDs2Hud
+                        && EnsureDs2PanelRenderer() is { } jrnD && _ds2Journal is not null
+                        && _ds2Journal.OnMouseDown(jrnD, _window.FramebufferSize.X,
+                            _window.FramebufferSize.Y, mx, my, _progression.Journal))
+                    {
+                        if (_ds2Journal.ConsumeCloseRequest()) CloseDs2Journal();
+                        return;
+                    }
+                    if (btn == MouseButton.Left && !UsesDs2Hud
                         && _questLogPanel.OnMouseDown(mx, my, _window.FramebufferSize.X, _window.FramebufferSize.Y, _progression.Journal))
                     {
                         if (_questLogPanel.ConsumeCloseRequest())
@@ -14302,7 +14341,18 @@ void main()
                 // and swallows the up-edge when it landed on the parchment.
                 if (_questLogOpen && btn == MouseButton.Left)
                 {
-                    if (_questLogPanel.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y,
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } jrnU && _ds2Journal is not null
+                        && _progression is not null)
+                    {
+                        var jr = _ds2Journal.OnMouseUp(jrnU, _window.FramebufferSize.X,
+                            _window.FramebufferSize.Y, (int)MousePx(m).X, (int)MousePx(m).Y,
+                            _progression.Journal);
+                        bool closed = jr.Action == Ds2JournalAction.Close
+                            || _ds2Journal.ConsumeCloseRequest();
+                        if (closed) CloseDs2Journal();
+                        if (closed || jr.Action != Ds2JournalAction.None) return;
+                    }
+                    else if (_questLogPanel.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y,
                                                  _window.FramebufferSize.X, _window.FramebufferSize.Y))
                         return;
                 }
@@ -14560,7 +14610,17 @@ void main()
                 // SC-QUEST-UI-C — journal button / arrow / corner-X hover so
                 // the jbox faces + arrows highlight under the cursor.
                 if (_questLogOpen)
-                    _questLogPanel.OnMouseMove((int)pos.X, (int)pos.Y, _window.FramebufferSize.X, _window.FramebufferSize.Y);
+                {
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } jrnM && _ds2Journal is not null
+                        && _progression is not null)
+                    {
+                        var jmp = ToFramebufferPx(pos);
+                        var jfb = _window.FramebufferSize;
+                        _ds2Journal.OnMouseMove(jrnM, jfb.X, jfb.Y, jmp.X, jmp.Y, _progression.Journal);
+                    }
+                    else
+                        _questLogPanel.OnMouseMove((int)pos.X, (int)pos.Y, _window.FramebufferSize.X, _window.FramebufferSize.Y);
+                }
                 // Phase 23-SC-OPTIONS-A — hover state for tab + bottom
                 // buttons so the options dialog highlights under the cursor.
                 if (_optionsMenu.IsOpen)
@@ -14690,6 +14750,14 @@ void main()
                         (int)_currentMousePos.X, (int)_currentMousePos.Y))
                 {
                     _devRegionScroll -= Math.Sign(wheel.Y) * 3;
+                    return;
+                }
+                if (_questLogOpen && UsesDs2Hud && wheel.Y != 0f
+                    && _progression is not null && EnsureDs2PanelRenderer() is not null
+                    && _ds2Journal is not null)
+                {
+                    var jwr = _ds2Journal.OnWheel((int)MathF.Sign(wheel.Y), _progression.Journal);
+                    if (jwr.Action == Ds2JournalAction.Close) CloseDs2Journal();
                     return;
                 }
                 // Save Game list scrolls with the wheel; consume it so the
@@ -15200,6 +15268,10 @@ void main()
             _ds2WorldTip = new Hud.Ds2WorldTipPanel(_ds2PanelRenderer);
             _ds2Options = new Hud.Ds2OptionsMenu(_ds2PanelRenderer);
             _ds2Character = new Hud.Ds2CharacterScreen(_ds2PanelRenderer, Ds2LogicPathBytes);
+            _ds2Journal = new Hud.Ds2JournalScreen(_ds2PanelRenderer)
+            {
+                IsSecondaryQuest = Hud.QuestLogPanel.IsSecondaryQuest,
+            };
             PrepareDs2PanelFonts();
             Console.WriteLine($"[ds2-ui] renderer ready: {_ds2PanelRenderer.TextureCount} cached DS2 textures, " +
                               $"{_ds2PanelRenderer.FontCount} DS2 fonts");
@@ -15250,6 +15322,7 @@ void main()
         if (_ds2WorldTip is not null) docs.AddRange(_ds2WorldTip.Documents);
         if (_ds2Options is not null) docs.AddRange(_ds2Options.Documents);
         if (_ds2Character is not null) docs.AddRange(_ds2Character.Documents);
+        if (_ds2Journal is not null) docs.AddRange(_ds2Journal.Documents);
         _ds2PanelRenderer.PrepareText(_textRenderer, docs);
     }
 
@@ -15274,6 +15347,7 @@ void main()
                 TogglePause(); _audio?.Play(SfxGuiInventory); break;
             case "togglejournal$":
             case "toggle_journal":
+                if (!_questLogOpen) OpenDs2JournalIfReady();
                 _questLogOpen = !_questLogOpen; _audio?.Play(SfxGuiInventory); break;
             case "activatemultiinventories$":
             case "toggle_inventory":
@@ -44909,10 +44983,16 @@ void main()
             // Phase 20b — quest log overlay (toggled by 'L'). Sits at the same
             // z-tier as the inventory; both can be open without conflict but
             // visually overlap if so. The pause menu still draws on top.
-            if (_questLogOpen && _barRenderer is not null && _progression is not null)
+            if (_questLogOpen && _progression is not null
+                && (_barRenderer is not null || UsesDs2Hud))
             {
-                _questLogPanel.Draw(_barRenderer, _textRenderer!, _iconRenderer,
-                                    size.X, size.Y, _progression.Journal, TryGetGuiTexture);
+                if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2JrnR
+                    && _ds2Journal is not null)
+                    _ds2Journal.Draw(ds2JrnR, _iconRenderer, _textRenderer,
+                        size.X, size.Y, _progression.Journal);
+                else
+                    _questLogPanel.Draw(_barRenderer!, _textRenderer!, _iconRenderer,
+                                        size.X, size.Y, _progression.Journal, TryGetGuiTexture);
             }
             // Phase 20a: dialogue panel. Sits above the inventory but under the
             // pause menu, so pressing Esc while talking still surfaces the pause
