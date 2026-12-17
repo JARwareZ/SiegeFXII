@@ -55,6 +55,8 @@ public sealed partial class RenderHost : IDisposable
     // DS2 in-game HUD (data_bar + character_awp) on the DS2 play path.
     private Hud.Ds2Hud? _ds2Hud;
     private bool _ds2HudTried;
+    private Hud.Ds2OverlayHud? _ds2OverlayHud;
+    private bool _ds2OverlayHudTried;
     // Authentic DS2 modal panels (GAS chrome + DS2 textures/fonts).
     private Hud.Ds2PanelRenderer? _ds2PanelRenderer;
     private Hud.Ds2InGameMenu? _ds2InGameMenu;
@@ -15082,6 +15084,24 @@ void main()
             Console.Error.WriteLine($"[ds2-ui] init failed: {ex.Message}");
         }
         return _ds2PanelRenderer;
+    }
+
+    private Hud.Ds2OverlayHud? EnsureDs2OverlayHud()
+    {
+        if (_ds2OverlayHud is not null || _ds2OverlayHudTried
+            || _gl is null || _playResolver is null) return _ds2OverlayHud;
+        _ds2OverlayHudTried = true;
+        try
+        {
+            if (EnsureDs2PanelRenderer() is not { } r) return null;
+            _ds2OverlayHud = new Hud.Ds2OverlayHud(r);
+            if (_textRenderer is not null) _ds2OverlayHud.PrepareText(_textRenderer);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[ds2-overlay] init failed: {ex.Message}");
+        }
+        return _ds2OverlayHud;
     }
 
     private byte[]? Ds2LogicPathBytes(string path)
@@ -36567,6 +36587,7 @@ void main()
     //     (DS1 ships no bg layer; missing fill is just transparent).
     private void DrawOverheadStatusBars(int viewportW, int viewportH, Matrix4x4 viewProj)
     {
+        if (UsesDs2Hud) { DrawDs2StatusOverlays(viewportW, viewportH, viewProj); return; }
         if (!_overheadBarsVisible) return;
         if (_iconRenderer is null || _barRenderer is null) return;
         if (!_statusBarsLoaded)
@@ -36643,6 +36664,47 @@ void main()
                                 MpGasU0, MpGasV0, MpGasU1, MpGasV1, dim, border);
             }
         }
+    }
+
+    /// <summary>DS2 status overlays: party overhead HP/MP strips from
+    /// status_bars.gas and the top-center enemy_status.gas frame for the
+    /// hovered hostile. Uses authored DS2 textures instead of the missing
+    /// DS1 b_gui_ig_mnu_status_bars atlas.</summary>
+    private void DrawDs2StatusOverlays(int vw, int vh, Matrix4x4 vp)
+    {
+        if (_iconRenderer is null || _player is null) return;
+        var bars = new List<Hud.Ds2OverheadBar>();
+        if (_overheadBarsVisible)
+        {
+            foreach (var s in _actors)
+            {
+                if (s.IsDead || s.IsPlayer || !s.IsPartyMember) continue;
+                var st = s.Actor.Stats;
+                if (st.MaxLife <= 0f) continue;
+                var head = s.CurrentTransform.Translation + new Vector3(0f, 2.6f, 0f);
+                var clip = Vector4.Transform(new Vector4(head, 1f), vp);
+                if (clip.W <= 0.01f) continue;
+                float ndcX = clip.X / clip.W, ndcY = clip.Y / clip.W;
+                if (ndcX < -1.2f || ndcX > 1.2f || ndcY < -1.2f || ndcY > 1.2f) continue;
+                var c = s.Actor.Combat;
+                bars.Add(new Hud.Ds2OverheadBar(
+                    (int)MathF.Round((ndcX + 1f) * 0.5f * vw),
+                    (int)MathF.Round((1f - ndcY) * 0.5f * vh),
+                    Math.Clamp(st.MaxLife > 0f ? c.CurrentLife / st.MaxLife : 0f, 0f, 1f),
+                    Math.Clamp(st.MaxMana > 0f ? c.CurrentMana / st.MaxMana : 0f, 0f, 1f),
+                    st.MaxMana > 0f));
+            }
+        }
+        var ds2 = EnsureDs2Hud();
+        ds2?.DrawOverheadStatusBars(_iconRenderer, vw, vh, bars);
+        if (!_showTooltips || _hoverActor is not { } ha
+            || ha.IsPlayer || ha.IsPartyMember) return;
+        var hs = ha.Actor.Stats;
+        if (hs.MaxLife <= 0f) return;
+        float frac = Math.Clamp(ha.Actor.Combat.CurrentLife / hs.MaxLife, 0f, 1f);
+        EnsureDs2OverlayHud();
+        ds2?.DrawEnemyStatus(_iconRenderer, _textRenderer, vw, vh,
+            ResolveMemberName(ha), frac, hs.MaxLife);
     }
 
     /// <summary>Render one overhead bar: dim bg full-width, textured fill
