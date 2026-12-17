@@ -61,6 +61,7 @@ public sealed partial class RenderHost : IDisposable
     private Hud.Ds2DefeatVictory? _ds2Overlays;
     private Hud.Ds2SaveLoadModals? _ds2SaveLoad;
     private Hud.Ds2WorldTipPanel? _ds2WorldTip;
+    private Hud.Ds2OptionsMenu? _ds2Options;
     private IReadOnlyList<SiegeFX.Core.Assets.WorldTip>? _ds2Tips;
     private bool _ds2PanelsTried;
     private float _ds2QuickSaveTimer;
@@ -11956,7 +11957,12 @@ void main()
                     // closes it as Cancel (matches DS1's onescape →
                     // notify(cancel_options) on the Cancel button) before
                     // the pause-menu / dialogue / vendor handlers see it.
-                    if (_optionsMenu.IsOpen) _optionsMenu.OnEscape();
+                    if (_optionsMenu.IsOpen)
+                    {
+                        bool ds2EscHandled = UsesDs2Hud && EnsureDs2PanelRenderer() is not null
+                            && _ds2Options is not null && _ds2Options.HandleEscape(_optionsMenu);
+                        if (!ds2EscHandled) _optionsMenu.OnEscape();
+                    }
                     // Phase 20a/d: dialogue + vendor swallow Esc first so closing
                     // a chat or trade doesn't double up into the pause menu.
                     else if (_vendor.IsOpen) _vendor.Close();
@@ -12495,7 +12501,12 @@ void main()
                     // (authored [game_options] = key_f10) opens the Options
                     // Menu. Toggle: a second press closes it (treated as
                     // Cancel).
-                    if (_optionsMenu.IsOpen) _optionsMenu.OnEscape();
+                    if (_optionsMenu.IsOpen)
+                    {
+                        bool ds2EscHandled = UsesDs2Hud && EnsureDs2PanelRenderer() is not null
+                            && _ds2Options is not null && _ds2Options.HandleEscape(_optionsMenu);
+                        if (!ds2EscHandled) _optionsMenu.OnEscape();
+                    }
                     else OpenOptionsMenu();
                 }
                 else if (DevHotkeys && key == Key.F7)
@@ -12576,7 +12587,14 @@ void main()
                 if (_optionsMenu.IsOpen && btn == MouseButton.Left)
                 {
                     var sz = _window.FramebufferSize;
-                    _optionsMenu.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y, sz.X, sz.Y);
+                    var mp = MousePx(m);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2OptD && _ds2Options is not null)
+                    {
+                        _ds2Options.OnMouseDown(ds2OptD, sz.X, sz.Y, mp.X, mp.Y, _optionsMenu);
+                        if (_ds2Options.ConsumeAudioChanged()) ApplyStagedAudio();
+                    }
+                    else
+                        _optionsMenu.OnMouseDown((int)mp.X, (int)mp.Y, sz.X, sz.Y);
                     return;
                 }
                 // Phase 24-MAINMENU step 5+6 — main menu eats LMB while
@@ -12693,7 +12711,14 @@ void main()
                 if (_optionsMenu.IsOpen && btn == MouseButton.Right)
                 {
                     var sz = _window.FramebufferSize;
-                    _optionsMenu.OnRightClickWidget((int)MousePx(m).X, (int)MousePx(m).Y, sz.X, sz.Y);
+                    var mp = MousePx(m);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2OptR && _ds2Options is not null)
+                    {
+                        _ds2Options.OnRightClick(ds2OptR, sz.X, sz.Y, mp.X, mp.Y, _optionsMenu);
+                        if (_ds2Options.ConsumeAudioChanged()) ApplyStagedAudio();
+                    }
+                    else
+                        _optionsMenu.OnRightClickWidget((int)mp.X, (int)mp.Y, sz.X, sz.Y);
                     return;
                 }
                 // Save Game window / Adventurer's Handbook eat LMB while open
@@ -13938,7 +13963,14 @@ void main()
                 if (_optionsMenu.IsOpen && btn == MouseButton.Left)
                 {
                     var sz = _window.FramebufferSize;
-                    _optionsMenu.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y, sz.X, sz.Y);
+                    var mp = MousePx(m);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2OptU && _ds2Options is not null)
+                    {
+                        _ds2Options.OnMouseUp(ds2OptU, sz.X, sz.Y, mp.X, mp.Y, _optionsMenu);
+                        if (_ds2Options.ConsumeAudioChanged()) ApplyStagedAudio();
+                    }
+                    else
+                        _optionsMenu.OnMouseUp((int)mp.X, (int)mp.Y, sz.X, sz.Y);
                     return;
                 }
                 // SC-DEVMODE — dev console buttons dispatch on mouse-up.
@@ -14465,7 +14497,14 @@ void main()
                 if (_optionsMenu.IsOpen)
                 {
                     var sz = _window.FramebufferSize;
-                    _optionsMenu.OnMouseMove((int)pos.X, (int)pos.Y, sz.X, sz.Y);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2OptM && _ds2Options is not null)
+                    {
+                        var mp = ToFramebufferPx(pos);
+                        _ds2Options.OnMouseMove(ds2OptM, sz.X, sz.Y, mp.X, mp.Y, _optionsMenu);
+                        if (_ds2Options.ConsumeAudioChanged()) ApplyStagedAudio();
+                    }
+                    else
+                        _optionsMenu.OnMouseMove((int)pos.X, (int)pos.Y, sz.X, sz.Y);
                 }
                 // Phase 24-MAINMENU step 5+6 — main menu hover updates so
                 // buttons highlight under the cursor while it's active.
@@ -14621,7 +14660,10 @@ void main()
                 if (_optionsMenu.IsOpen)
                 {
                     var fb = _window!.FramebufferSize;
-                    _optionsMenu.OnScroll(wheel.Y, fb.X, fb.Y);
+                    if (UsesDs2Hud && _ds2Options is not null)
+                        _ds2Options.OnScroll(wheel.Y, _optionsMenu);
+                    else
+                        _optionsMenu.OnScroll(wheel.Y, fb.X, fb.Y);
                     return;
                 }
                 if (_handbook.IsOpen) return;
@@ -15030,6 +15072,7 @@ void main()
             _ds2Overlays = new Hud.Ds2DefeatVictory(_ds2PanelRenderer);
             _ds2SaveLoad = new Hud.Ds2SaveLoadModals(_ds2PanelRenderer);
             _ds2WorldTip = new Hud.Ds2WorldTipPanel(_ds2PanelRenderer);
+            _ds2Options = new Hud.Ds2OptionsMenu(_ds2PanelRenderer);
             PrepareDs2PanelFonts();
             Console.WriteLine($"[ds2-ui] renderer ready: {_ds2PanelRenderer.TextureCount} cached DS2 textures, " +
                               $"{_ds2PanelRenderer.FontCount} DS2 fonts");
@@ -15049,6 +15092,7 @@ void main()
         if (_ds2Overlays is not null) docs.AddRange(_ds2Overlays.Documents);
         if (_ds2SaveLoad is not null) docs.AddRange(_ds2SaveLoad.Documents);
         if (_ds2WorldTip is not null) docs.AddRange(_ds2WorldTip.Documents);
+        if (_ds2Options is not null) docs.AddRange(_ds2Options.Documents);
         _ds2PanelRenderer.PrepareText(_textRenderer, docs);
     }
 
@@ -30150,6 +30194,7 @@ void main()
             && _window.WindowBorder != WindowBorder.Hidden)
             _optionsMenu.Live.Resolution = $"{_window.Size.X}x{_window.Size.Y}";
         _optionsMenu.Open();
+        _ds2Options?.Reset();
     }
 
     private void ApplyOptionsRuntime()
@@ -30811,8 +30856,11 @@ void main()
         // never renders → "nothing happens when I click it."
         if (_optionsMenu.IsOpen && _barRenderer is not null && _textRenderer is not null)
         {
-            _optionsMenu.Draw(_barRenderer, _textRenderer, _iconRenderer, _frontendScene, viewportW, viewportH,
-                commonChrome: GetCommonTexture);
+            if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2OptR && _ds2Options is not null)
+                _ds2Options.Draw(ds2OptR, _iconRenderer, _textRenderer, viewportW, viewportH, _optionsMenu);
+            else
+                _optionsMenu.Draw(_barRenderer, _textRenderer, _iconRenderer, _frontendScene, viewportW, viewportH,
+                    commonChrome: GetCommonTexture);
         }
         // SC-MAINMENU-LOADGAME — the Load screen's 2D layer (save list, info
         // text, thumbnail, LOAD/DELETE) over the mesh window. Waits for the
@@ -44605,8 +44653,11 @@ void main()
             // visually correctly (Options on top of Pause's dim layer).
             if (_optionsMenu.IsOpen && _barRenderer is not null)
             {
-                _optionsMenu.Draw(_barRenderer, _textRenderer!, _iconRenderer, _frontendScene, size.X, size.Y,
-                    commonChrome: GetCommonTexture);
+                if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2OptR && _ds2Options is not null)
+                    _ds2Options.Draw(ds2OptR, _iconRenderer, _textRenderer, size.X, size.Y, _optionsMenu);
+                else
+                    _optionsMenu.Draw(_barRenderer, _textRenderer!, _iconRenderer, _frontendScene, size.X, size.Y,
+                        commonChrome: GetCommonTexture);
             }
             // Phase 21d-2a-viii-b: character creator. Topmost UI when open
             // (gates player spawn). Sits above pause because Esc-while-creator
