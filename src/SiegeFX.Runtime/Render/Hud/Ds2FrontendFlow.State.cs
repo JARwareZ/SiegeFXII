@@ -75,7 +75,8 @@ internal sealed partial class Ds2FrontendFlow
     public bool IsDisabled(Ds2PanelWidget w)
     {
         if (Screen == Ds2FrontendScreen.SinglePlayer && !HasSavedHeroes
-            && w.Name is "button_delete" or "button_next" or "button_party_left" or "button_party_right")
+            && w.Name is "button_delete" or "button_next" or "button_party_left"
+                or "button_party_right" or "text_delete" or "text_next")
             return true;
         if (Screen == Ds2FrontendScreen.CreateParty
             && SelectedRace is { HasGender: false }
