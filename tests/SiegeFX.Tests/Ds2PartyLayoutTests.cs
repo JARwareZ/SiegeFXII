@@ -81,6 +81,18 @@ public class Ds2PartyLayoutTests
     }
 
     [Fact]
+    public void HiddenChromeAndStatusBarKeysMatchGasNames()
+    {
+        Assert.True(Ds2PartyLayout.IsHiddenAwpChrome(
+            new Ds2UiWidget { Name = "window_enchantment_2_1" }));
+        Assert.False(Ds2PartyLayout.IsHiddenAwpChrome(Find(AwpRows, "awp_status_health_2")));
+        Assert.Equal("health_bar_4", Ds2PartyLayout.HealthBarName(4));
+        Assert.Equal("mana_bar_4", Ds2PartyLayout.ManaBarName(4));
+        Assert.Equal("health_bar_enemy", Ds2PartyLayout.HealthBarName(9));
+        Assert.Equal("mana_bar_enemy", Ds2PartyLayout.ManaBarName(0));
+    }
+
+    [Fact]
     public void EnemyBordersScaleWithAuthoredTiers()
     {
         Assert.Equal("enemy_border_1", Ds2PartyLayout.EnemyBorderName(20f));
