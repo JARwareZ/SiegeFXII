@@ -76,7 +76,9 @@ internal sealed partial class Ds2PanelLibrary
             Text = Str("text"),
             Justify = (Str("justify") ?? "left").Trim().ToLowerInvariant(),
             HelpText = Str("help_text"),
-            Action = ActionCall(messages.TryGetValue("onbuttonpress", out var act) ? act : null),
+            Action = new[] { "onbuttonpress", "onlbuttondown", "onlbuttonup", "oncheck", "onuncheck" }
+                .Select(k => messages.TryGetValue(k, out var m) ? ActionCall(m) : null)
+                .FirstOrDefault(a => a is not null),
             ParentName = null,
             ParentButtonRect = MapKind(kind) == Ds2PanelKind.Text ? parentButton : null,
             Visible = visible,
