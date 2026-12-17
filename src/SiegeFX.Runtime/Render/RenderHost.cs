@@ -37008,6 +37008,13 @@ void main()
     private void DrawHoverCard(int vw, int vh, List<(string Text, Vector4 Color)> lines)
     {
         if (_textRenderer is null || lines.Count == 0) return;
+        if (UsesDs2Hud)
+        {
+            if (_iconRenderer is null) return;
+            EnsureDs2OverlayHud()?.DrawHoverCard(_iconRenderer, _textRenderer, vw, vh,
+                (int)_currentMousePos.X, (int)_currentMousePos.Y, lines);
+            return;
+        }
         int mx = (int)_currentMousePos.X, my = (int)_currentMousePos.Y;
         const int lineH = 13, pad = 10;
         int wpx = 0;
@@ -37426,6 +37433,12 @@ void main()
         var help = ComputeBottomHelp(vw, vh);
         if (help is null) return;
         var (l1, c1, l2) = help.Value;
+        if (UsesDs2Hud)
+        {
+            if (_iconRenderer is null) return;
+            EnsureDs2OverlayHud()?.DrawHelpStrip(_iconRenderer, _textRenderer, vw, vh, l1, l2);
+            return;
+        }
         const int lineH = 14;
         int linesN = l2 is null ? 1 : 2;
         int bandH = linesN * lineH + 8;
