@@ -59,7 +59,11 @@ public sealed partial class RenderHost : IDisposable
     private Hud.Ds2PanelRenderer? _ds2PanelRenderer;
     private Hud.Ds2InGameMenu? _ds2InGameMenu;
     private Hud.Ds2DefeatVictory? _ds2Overlays;
+    private Hud.Ds2SaveLoadModals? _ds2SaveLoad;
     private bool _ds2PanelsTried;
+    private float _ds2QuickSaveTimer;
+    private string? _ds2SaveHover, _ds2SavePressed, _ds2LoadHover, _ds2LoadPressed;
+    private int _ds2SaveMirrorScroll, _ds2LoadMirrorScroll;
     private (string L1, string L2)? _ds2PauseNotice;
 
     // Phase 10e — play-region mode. Populated by LoadPlayActors from a spawned ActorSpawner;
@@ -5949,6 +5953,46 @@ public sealed partial class RenderHost : IDisposable
             ? $"{_heroName} ({FormatElapsedDashed(_playSeconds)})"
             : DateTime.Now.ToString("MMM d, yyyy");
         _saveDialog.Open(saves, def);
+        _ds2SaveMirrorScroll = 0;
+        _ds2SaveHover = _ds2SavePressed = null;
+        _ds2SaveLoad?.ResetScroll();
+    }
+
+    int Ds2ExistingVisibleRows(bool load, int vw, int vh)
+    {
+        float s = Hud.HudScale.Modal(vw, vh);
+        int listH = (int)MathF.Round((load ? 190f : 162f) * s);
+        int rowH = Math.Max(1, (int)MathF.Round(15f * s));
+        int pad = (int)MathF.Round(4f * s);
+        return Math.Max(1, (listH - pad * 2) / rowH);
+    }
+
+    void OnDs2SelectSaveLoadRow(bool load, int index, int vw, int vh)
+    {
+        var saves = SiegeFX.Core.Save.SaveStore.ListSaves();
+        if (index < 0 || index >= saves.Count) return;
+        float s = Hud.HudScale.Modal(vw, vh);
+        int dx = (vw - (int)MathF.Round(640f * s)) / 2;
+        int dy = (vh - (int)MathF.Round(480f * s)) / 2;
+        int visible = Ds2ExistingVisibleRows(load, vw, vh);
+        int maxScroll = Math.Max(0, saves.Count - visible);
+        int scroll = Math.Clamp(load ? _ds2LoadMirrorScroll : _ds2SaveMirrorScroll, 0, maxScroll);
+        int desired = scroll;
+        if (index < scroll) desired = index;
+        else if (index >= scroll + visible) desired = index - visible + 1;
+        desired = Math.Clamp(desired, 0, maxScroll);
+        int delta = desired - scroll;
+        for (; delta > 0; delta--) { if (load) _loadDialog.OnScroll(-1); else _saveDialog.OnScroll(-1); }
+        for (; delta < 0; delta++) { if (load) _loadDialog.OnScroll(1); else _saveDialog.OnScroll(1); }
+        if (load) _ds2LoadMirrorScroll = desired; else _ds2SaveMirrorScroll = desired;
+        int local = index - desired;
+        if (local < 0 || local >= visible) return;
+        int rowH = Math.Max(1, (int)MathF.Round(15f * s));
+        int pad = (int)MathF.Round(4f * s);
+        int x = dx + (int)MathF.Round(320f * s);
+        int y = dy + (int)MathF.Round(187f * s) + pad + local * rowH + rowH / 2;
+        if (load) _loadDialog.OnMouseDown(x, y, vw, vh);
+        else _saveDialog.OnMouseDown(x, y, vw, vh);
     }
 
     /// <summary>Open DS1's Load Game window. <paramref name="mainMenuStyle"/>
@@ -5970,6 +6014,9 @@ public sealed partial class RenderHost : IDisposable
         var slots = SiegeFX.Core.Save.SaveStore.ListSaves();
         Console.WriteLine($"[load] open dialog (frontend={mainMenuStyle}) saves={slots.Count}");
         _loadDialog.Open(slots, mainMenuStyle);
+        _ds2LoadMirrorScroll = 0;
+        _ds2LoadHover = _ds2LoadPressed = null;
+        _ds2SaveLoad?.ResetScroll();
     }
 
     /// <summary>Raise DS1's "Game loaded successfully" banner (reuses the save-
@@ -14840,6 +14887,7 @@ void main()
             _ds2PanelRenderer = new Hud.Ds2PanelRenderer(_gl, _playResolver);
             _ds2InGameMenu = new Hud.Ds2InGameMenu(_ds2PanelRenderer);
             _ds2Overlays = new Hud.Ds2DefeatVictory(_ds2PanelRenderer);
+            _ds2SaveLoad = new Hud.Ds2SaveLoadModals(_ds2PanelRenderer);
             PrepareDs2PanelFonts();
             Console.WriteLine($"[ds2-ui] renderer ready: {_ds2PanelRenderer.TextureCount} cached DS2 textures, " +
                               $"{_ds2PanelRenderer.FontCount} DS2 fonts");
@@ -14857,6 +14905,7 @@ void main()
         var docs = new List<Hud.Ds2PanelDocument>();
         if (_ds2InGameMenu is not null) docs.AddRange(_ds2InGameMenu.Documents);
         if (_ds2Overlays is not null) docs.AddRange(_ds2Overlays.Documents);
+        if (_ds2SaveLoad is not null) docs.AddRange(_ds2SaveLoad.Documents);
         _ds2PanelRenderer.PrepareText(_textRenderer, docs);
     }
 
@@ -44346,16 +44395,32 @@ void main()
             if (_saveDialog.IsOpen && _barRenderer is not null && _gl is not null)
             {
                 _saveDialog.Tick((float)dt);
-                _saveDialog.Draw(_gl, _barRenderer, _textRenderer!, _iconRenderer,
-                                 TryGetGuiTexture, GetCommonTexture, size.X, size.Y);
+                if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2SaveR && _ds2SaveLoad is not null)
+                {
+                    _ds2SaveLoad.Draw(ds2SaveR, _iconRenderer, _textRenderer, size.X, size.Y,
+                        load: false, _saveDialog, _loadDialog, _ds2SaveHover, _ds2SavePressed);
+                }
+                else
+                {
+                    _saveDialog.Draw(_gl, _barRenderer, _textRenderer!, _iconRenderer,
+                                     TryGetGuiTexture, GetCommonTexture, size.X, size.Y);
+                }
             }
             // DS1 Load Game window (in-game pose). The frontend pose is drawn
             // over the boot chrome instead (see DrawBootScene). Needs _gl to
             // upload the preview thumbnail.
             if (_loadDialog.IsOpen && !_loadDialog.MainMenuStyle && _barRenderer is not null && _gl is not null)
             {
-                _loadDialog.Draw(_gl, _barRenderer, _textRenderer!, _iconRenderer,
-                                 TryGetGuiTexture, GetCommonTexture, size.X, size.Y);
+                if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2LoadR && _ds2SaveLoad is not null)
+                {
+                    _ds2SaveLoad.Draw(ds2LoadR, _iconRenderer, _textRenderer, size.X, size.Y,
+                        load: true, _saveDialog, _loadDialog, _ds2LoadHover, _ds2LoadPressed);
+                }
+                else
+                {
+                    _loadDialog.Draw(_gl, _barRenderer, _textRenderer!, _iconRenderer,
+                                     TryGetGuiTexture, GetCommonTexture, size.X, size.Y);
+                }
             }
             if (_handbook.IsOpen && _barRenderer is not null)
             {
