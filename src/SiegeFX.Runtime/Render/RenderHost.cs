@@ -37086,11 +37086,12 @@ void main()
             || _optionsMenu.IsOpen || _saveDialog.IsOpen || _loadDialog.IsOpen
             || _handbook.IsOpen || _aboutOpen || DefeatDialogActive) return true;
         // The always-on AWP box (its hover tracker already knows).
-        if (_awpHover != Hud.CharacterAwp.HitTarget.None) return true;
+        if (!UsesDs2Hud && _awpHover != Hud.CharacterAwp.HitTarget.None) return true;
         // The always-on field-commands cluster (bottom right).
-        if (_fieldPanel.HitTest(mx, my, sz.X, sz.Y, _fcMinimized, _fcCommandsCollapsed,
-                                showChat: _mpNetSession is not null)
-            != Hud.FieldCommandsPanel.Action.None) return true;
+        if (!UsesDs2Hud
+            && _fieldPanel.HitTest(mx, my, sz.X, sz.Y, _fcMinimized, _fcCommandsCollapsed,
+                                   showChat: _mpNetSession is not null)
+               != Hud.FieldCommandsPanel.Action.None) return true;
         // SC-MP-PLAYERS — the roster dialog owns the cursor while open.
         if (_mpPlayersPanel.IsPointInPanel(mx, my, sz.X, sz.Y)) return true;
         return false;
@@ -37194,7 +37195,7 @@ void main()
 
         // Team-portrait strip — each companion cell mirrors the portrait
         // treatment with THEIR vitals + the authored guard line.
-        if (_party.Count > 1 || PlayerSummon is not null)
+        if (!UsesDs2Hud && (_party.Count > 1 || PlayerSummon is not null))
         {
             var followers = _party.Where(p => p.PartyIndex > 0)
                                   .OrderBy(p => p.PartyIndex).ToList();
@@ -37218,8 +37219,9 @@ void main()
         // does (cycle buttons name the ACTIVE order; follow reads on/off;
         // min/max swap with the fold they'd perform).
         {
-            var fcHit = _fieldPanel.HitTest(mx, my, vw, vh, _fcMinimized, _fcCommandsCollapsed,
-                                            showChat: _mpNetSession is not null);
+            var fcHit = UsesDs2Hud ? Hud.FieldCommandsPanel.Action.None
+                : _fieldPanel.HitTest(mx, my, vw, vh, _fcMinimized, _fcCommandsCollapsed,
+                                      showChat: _mpNetSession is not null);
             if (fcHit != Hud.FieldCommandsPanel.Action.None)
             {
                 var d = FcDisplayMember();
