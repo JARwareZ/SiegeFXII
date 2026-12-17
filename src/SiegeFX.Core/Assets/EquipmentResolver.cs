@@ -123,6 +123,11 @@ public sealed class EquipmentResolver
     {
         var layers = new List<EquipmentLayer>();
         var armorVersion = templates.GetAttribute(playerTemplate, "body", "armor_version");
+        var ds2 = IsDs2ArmorTemplate(templates, playerTemplate);
+        var armorRace = templates.GetAttribute(playerTemplate, "body", "armor_race")?.Trim();
+        var helmetRace = templates.GetAttribute(playerTemplate, "body", "helmet_race")?.Trim();
+        var suitVariant = Ds2SuitVariant(
+            templates.GetAttribute(playerTemplate, "aspect", "textures", "1")) ?? "01";
         // The body actually drawn — an NPC in plate spawns on its armored
         // pos_aN mesh, and texture + boot/gauntlet subtypes must follow it.
         var bodyModel = bodyModelOverride ?? templates.GetAttribute(playerTemplate, "aspect", "model");
@@ -152,7 +157,8 @@ public sealed class EquipmentResolver
             var itemRef = pair.Value?.Trim();
             if (string.IsNullOrEmpty(itemRef)) continue;
             layers.Add(ResolveSlot(templates, resolver,
-                slot, itemRef, armorVersion, bodyType, weaponBone, shieldBone));
+                slot, itemRef, armorVersion, bodyType, weaponBone, shieldBone,
+                ds2, armorRace, helmetRace, suitVariant));
         }
         return layers;
     }
@@ -209,11 +215,40 @@ public sealed class EquipmentResolver
         return bodyModel[..^bodyType.Length] + wanted;
     }
 
+    /// <summary>True for DS2 body templates: they carry
+    /// <c>body.armor_race</c>/<c>helmet_race</c> and the
+    /// <c>m_c_gah_amr_suit_*</c> body family, where armor names include the
+    /// race token and suit textures end in a race/skin variant suffix.</summary>
+    public static bool IsDs2ArmorTemplate(TemplateStore templates, Template template)
+    {
+        if (!string.IsNullOrEmpty(templates.GetAttribute(template, "body", "armor_race")?.Trim())
+            || !string.IsNullOrEmpty(templates.GetAttribute(template, "body", "helmet_race")?.Trim()))
+            return true;
+        var model = templates.GetAttribute(template, "aspect", "model");
+        return !string.IsNullOrEmpty(model)
+            && model.Contains("_gah_amr_", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Last two-digit race/skin variant token of a DS2 suit texture
+    /// (<c>b_c_gah_amr_suit_ma_a1_011_01</c> → <c>01</c>).</summary>
+    public static string? Ds2SuitVariant(string? suitTexture)
+    {
+        if (string.IsNullOrWhiteSpace(suitTexture)) return null;
+        var tex = suitTexture.Trim().Trim('"');
+        var us = tex.LastIndexOf('_');
+        if (us < 0 || us >= tex.Length - 1) return null;
+        var tail = tex[(us + 1)..];
+        if (tail.Length != 2) return null;
+        foreach (var c in tail) if (!char.IsDigit(c)) return null;
+        return tail;
+    }
+
     private static EquipmentLayer ResolveSlot(
         TemplateStore templates, AssetResolver resolver,
         string slotName, string itemRef,
         string? armorVersion, string? bodyType,
-        string? weaponBone, string? shieldBone)
+        string? weaponBone, string? shieldBone,
+        bool ds2, string? armorRace, string? helmetRace, string? suitVariant)
     {
         if (!templates.TryGet(itemRef, out var item))
             return new(Strategy.None, slotName, itemRef, null, null, null, -1, null);
@@ -244,6 +279,14 @@ public sealed class EquipmentResolver
                 var armorStyle = templates.GetAttribute(item, "defend", "armor_style");
                 if (string.IsNullOrEmpty(armorType) || string.IsNullOrEmpty(armorStyle))
                     return new(Strategy.None, slotName, itemRef, null, null, null, -1, null);
+                if (ds2)
+                {
+                    if (string.IsNullOrEmpty(armorRace))
+                        return new(Strategy.None, slotName, itemRef, null, null, null, -1, null);
+                    var ds2Mesh = $"m_c_{armorVersion}_boot_{armorRace}_{armorType}_{bootSub}";
+                    var ds2Tex = $"b_c_{armorVersion}_boot_{armorType}_{armorStyle}";
+                    return new(Strategy.SkinnedLayer, slotName, itemRef, ds2Mesh, ds2Tex, null, -1, null);
+                }
                 var meshName = $"m_c_{armorVersion}_boot_{armorType}_{bootSub}";
                 var texName = $"b_a_boot_{armorStyle}";
                 return new(Strategy.SkinnedLayer, slotName, itemRef, meshName, texName, null, -1, null);
@@ -256,6 +299,14 @@ public sealed class EquipmentResolver
                 var armorStyle = templates.GetAttribute(item, "defend", "armor_style");
                 if (string.IsNullOrEmpty(armorType) || string.IsNullOrEmpty(armorStyle))
                     return new(Strategy.None, slotName, itemRef, null, null, null, -1, null);
+                if (ds2)
+                {
+                    if (string.IsNullOrEmpty(helmetRace))
+                        return new(Strategy.None, slotName, itemRef, null, null, null, -1, null);
+                    var ds2Mesh = $"m_c_{armorVersion}_hlmt_{helmetRace}_{armorType}";
+                    var ds2Tex = $"b_c_{armorVersion}_hlmt_{armorType}_{armorStyle}";
+                    return new(Strategy.SkinnedLayer, slotName, itemRef, ds2Mesh, ds2Tex, null, -1, null);
+                }
                 // Helm has no subtype in armor_lookup — single mesh per (armorVersion, armorType).
                 var meshName = $"m_c_{armorVersion}_hlmt_{armorType}";
                 var texName = $"b_a_hlmt_{armorStyle}";
@@ -271,6 +322,14 @@ public sealed class EquipmentResolver
                 var armorStyle = templates.GetAttribute(item, "defend", "armor_style");
                 if (string.IsNullOrEmpty(armorType) || string.IsNullOrEmpty(armorStyle))
                     return new(Strategy.None, slotName, itemRef, null, null, null, -1, null);
+                if (ds2)
+                {
+                    if (string.IsNullOrEmpty(armorRace))
+                        return new(Strategy.None, slotName, itemRef, null, null, null, -1, null);
+                    var ds2Mesh = $"m_c_{armorVersion}_gntl_{armorRace}_{armorType}_{gntSub}";
+                    var ds2Tex = $"b_c_{armorVersion}_gntl_{armorType}_{armorStyle}";
+                    return new(Strategy.SkinnedLayer, slotName, itemRef, ds2Mesh, ds2Tex, null, -1, null);
+                }
                 var meshName = $"m_c_{armorVersion}_gntl_{armorType}_{gntSub}";
                 var texName = $"b_a_gntl_{armorStyle}";
                 return new(Strategy.SkinnedLayer, slotName, itemRef, meshName, texName, null, -1, null);
@@ -282,10 +341,20 @@ public sealed class EquipmentResolver
                 var armorStyle = templates.GetAttribute(item, "defend", "armor_style");
                 if (string.IsNullOrEmpty(armorStyle))
                     return new(Strategy.None, slotName, itemRef, null, null, null, -1, null);
-                // Body chest armor is a texture override on body subset 1 (the
-                // pos_a1 clothing strip). No layered mesh — same skeleton, same
-                // submesh; binding b_c_pos_<bodyType>_<armorStyle>.raw as slot 1
-                // turns farmboy's white shirt into chain mail.
+                // Body chest armor is a texture override on body subset 1. DS2
+                // suit textures carry the armor race and the template's
+                // race/skin variant; DS1 uses the pos_<bodyType> family.
+                if (ds2)
+                {
+                    if (string.IsNullOrEmpty(armorRace))
+                        return new(Strategy.None, slotName, itemRef, null, null, null, -1, null);
+                    var ds2Tex = $"b_c_{armorVersion}_suit_{armorRace}_{bodyType}_{armorStyle}_{suitVariant ?? "01"}";
+                    return new(Strategy.ChestTexture, slotName, itemRef,
+                        null, null, null, 1, ds2Tex);
+                }
+                // No layered mesh — same skeleton, same submesh; binding
+                // b_c_pos_<bodyType>_<armorStyle>.raw as slot 1 turns
+                // farmboy's white shirt into chain mail.
                 var texName = $"b_c_pos_{bodyType}_{armorStyle}";
                 return new(Strategy.ChestTexture, slotName, itemRef,
                     null, null, null, 1, texName);
