@@ -29,6 +29,7 @@ public sealed class DialoguePanel
 {
     public bool IsOpen { get; private set; }
     public string SpeakerName { get; private set; } = "";
+    public string ConversationKey => _conv?.Key ?? "";
     public DialogueNode? VisibleNode => CurrentNode;
     public int NodeIndex => _index;
     public int NodeCount => _conv?.Nodes.Count ?? 0;

@@ -6,8 +6,63 @@ public sealed partial class RenderHost
 {
     private Hud.Ds2CharacterScreen? _ds2Character;
     private Hud.Ds2JournalScreen? _ds2Journal;
+    private Hud.Ds2DialogueScreen? _ds2Dialogue;
+    private string _ds2DialogueKey = "";
+    private bool _ds2DialogueMuted;
     private Ds2SkillPage _ds2SkillPage = Ds2SkillPage.Melee;
     private bool _ds2CharacterModelView;
+
+    private Ds2DialogueState SyncDs2DialogueState()
+    {
+        var state = Ds2HostAdapters.BuildDialogueState(_dialogue, _ds2DialogueMuted);
+        if (!_dialogue.IsOpen)
+        {
+            _ds2DialogueKey = "";
+            return state;
+        }
+        var key = _dialogue.ConversationKey;
+        if (_ds2DialogueKey != key)
+        {
+            _ds2Dialogue?.Open(state);
+            _ds2DialogueKey = key;
+        }
+        else _ds2Dialogue?.Update(state);
+        return state;
+    }
+
+    private void ApplyDs2DialogueResult(Ds2DialogueResult result)
+    {
+        if (result.IsNone) return;
+        switch (result.Action)
+        {
+            case Ds2DialogueAction.Advance:
+                _dialogue.AdvanceFromUi();
+                break;
+            case Ds2DialogueAction.End:
+            case Ds2DialogueAction.Close:
+            case Ds2DialogueAction.Stop:
+                _dialogue.Close();
+                break;
+            case Ds2DialogueAction.SelectReply:
+                if (_dialogue.VisibleNode is { IsChoiceFork: true })
+                {
+                    if (result.ReplyIndex == 0) _dialogue.AcceptNode();
+                    else if (result.ReplyIndex == 1) _dialogue.DeclineNode();
+                }
+                else _dialogue.AdvanceFromUi();
+                break;
+            case Ds2DialogueAction.Replay:
+                _dialogue.ResetDialogue();
+                break;
+            case Ds2DialogueAction.ToggleSound:
+                _ds2DialogueMuted = !_ds2DialogueMuted;
+                break;
+            case Ds2DialogueAction.Options:
+                if (!_optionsMenu.IsOpen) OpenOptionsMenu();
+                break;
+        }
+        if (!_dialogue.IsOpen) _ds2DialogueKey = "";
+    }
 
     private void CloseDs2Journal()
     {

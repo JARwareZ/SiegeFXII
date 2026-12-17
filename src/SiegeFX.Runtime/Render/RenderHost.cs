@@ -12010,7 +12010,7 @@ void main()
                     // Phase 20a/d: dialogue + vendor swallow Esc first so closing
                     // a chat or trade doesn't double up into the pause menu.
                     else if (_vendor.IsOpen) _vendor.Close();
-                    else if (_dialogue.IsOpen) _dialogue.Close();
+                    else if (_dialogue.IsOpen) { _dialogue.Close(); _ds2DialogueKey = ""; }
                     // Phase 24-MAINMENU step 5+6-FOLD — pause menu is a
                     // gameplay-stack overlay with Save / Load / Resume; in
                     // boot mode there's no loaded world to act on, so Esc
@@ -12876,7 +12876,18 @@ void main()
                 if (_dialogue.IsOpen && (btn == MouseButton.Left || btn == MouseButton.Right))
                 {
                     if (btn == MouseButton.Left)
-                        _dialogue.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y);
+                    {
+                        if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } dlgD
+                            && _ds2Dialogue is not null)
+                        {
+                            var fb = _window.FramebufferSize;
+                            var mp = MousePx(m);
+                            var dlgState = SyncDs2DialogueState();
+                            _ds2Dialogue.OnMouseDown(dlgD, fb.X, fb.Y, mp.X, mp.Y, dlgState);
+                        }
+                        else
+                            _dialogue.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y);
+                    }
                     return;
                 }
                 // SC-QUEST-UI-C — journal screen captures LMB while open. It
@@ -14273,7 +14284,18 @@ void main()
                 {
                     if (btn == MouseButton.Left)
                     {
-                        _dialogue.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y);
+                        if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } dlgU
+                            && _ds2Dialogue is not null)
+                        {
+                            var fb = _window.FramebufferSize;
+                            var mp = MousePx(m);
+                            var dlgState = SyncDs2DialogueState();
+                            var dlgResult = _ds2Dialogue.OnMouseUp(dlgU, fb.X, fb.Y,
+                                mp.X, mp.Y, dlgState);
+                            ApplyDs2DialogueResult(dlgResult);
+                        }
+                        else
+                            _dialogue.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y);
                         var questJoined = _dialogue.ConsumePendingQuestActivation();
                         // SC-ENDGAME — a node can author SEVERAL activate_quest
                         // values (the King grants quest_find_artifacts AND
@@ -14587,7 +14609,18 @@ void main()
                         _handbook.OnMouseMove((int)pos.X, (int)pos.Y, fb.X, fb.Y);
                 }
                 if (_dialogue.IsOpen)
-                    _dialogue.OnMouseMove((int)pos.X, (int)pos.Y);
+                {
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } dlgM
+                        && _ds2Dialogue is not null)
+                    {
+                        var fb = _window.FramebufferSize;
+                        var mp = ToFramebufferPx(pos);
+                        _ds2Dialogue.OnMouseMove(dlgM, fb.X, fb.Y, mp.X, mp.Y,
+                            SyncDs2DialogueState());
+                    }
+                    else
+                        _dialogue.OnMouseMove((int)pos.X, (int)pos.Y);
+                }
                 if (_vendor.IsOpen)
                     _vendor.OnMouseMove((int)pos.X, (int)pos.Y,
                                         ActiveInventory.Count, _window.FramebufferSize.X, _window.FramebufferSize.Y);
@@ -14758,6 +14791,11 @@ void main()
                 {
                     var jwr = _ds2Journal.OnWheel((int)MathF.Sign(wheel.Y), _progression.Journal);
                     if (jwr.Action == Ds2JournalAction.Close) CloseDs2Journal();
+                    return;
+                }
+                if (_dialogue.IsOpen && UsesDs2Hud && wheel.Y != 0f && _ds2Dialogue is not null)
+                {
+                    _ds2Dialogue.OnWheel((int)MathF.Sign(wheel.Y));
                     return;
                 }
                 // Save Game list scrolls with the wheel; consume it so the
@@ -15272,6 +15310,7 @@ void main()
             {
                 IsSecondaryQuest = Hud.QuestLogPanel.IsSecondaryQuest,
             };
+            _ds2Dialogue = new Hud.Ds2DialogueScreen(_ds2PanelRenderer);
             PrepareDs2PanelFonts();
             Console.WriteLine($"[ds2-ui] renderer ready: {_ds2PanelRenderer.TextureCount} cached DS2 textures, " +
                               $"{_ds2PanelRenderer.FontCount} DS2 fonts");
@@ -15323,6 +15362,7 @@ void main()
         if (_ds2Options is not null) docs.AddRange(_ds2Options.Documents);
         if (_ds2Character is not null) docs.AddRange(_ds2Character.Documents);
         if (_ds2Journal is not null) docs.AddRange(_ds2Journal.Documents);
+        if (_ds2Dialogue is not null) docs.AddRange(_ds2Dialogue.Documents);
         _ds2PanelRenderer.PrepareText(_textRenderer, docs);
     }
 
@@ -44997,10 +45037,15 @@ void main()
             // Phase 20a: dialogue panel. Sits above the inventory but under the
             // pause menu, so pressing Esc while talking still surfaces the pause
             // overlay if the dialogue close-on-Esc somehow misses.
-            if (_dialogue.IsOpen && _barRenderer is not null)
+            if (_dialogue.IsOpen && (_barRenderer is not null || UsesDs2Hud))
             {
-                _dialogue.Draw(_barRenderer, _textRenderer!, _iconRenderer,
-                               TryGetGuiTexture, size.X, size.Y);
+                if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } dlgR
+                    && _ds2Dialogue is not null)
+                    _ds2Dialogue.Draw(dlgR, _iconRenderer, _textRenderer, size.X, size.Y,
+                        SyncDs2DialogueState());
+                else
+                    _dialogue.Draw(_barRenderer!, _textRenderer!, _iconRenderer,
+                                   TryGetGuiTexture, size.X, size.Y);
             }
             // Phase 20d: vendor trade overlay. Same z-tier as the dialogue —
             // they're mutually exclusive in practice (vendor only opens once
