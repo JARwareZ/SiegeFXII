@@ -10,8 +10,8 @@ internal sealed partial class Ds2Menu3DScene
     float _time;
     // Z-up authored camera: on the sand side looking across the shore at the
     // dragonpod, sky card, placards, banners and fire placard.
-    static readonly Vector3 CameraPosition = new(14f, 6f, 2.0f);
-    static readonly Vector3 CameraTarget = new(-18f, -8f, 1.0f);
+    static readonly Vector3 CameraPosition = new(13f, -7f, 1.5f);
+    static readonly Vector3 CameraTarget = new(-8f, 1f, 2.5f);
     const float CameraFov = 50f * MathF.PI / 180f;
 
     public void Draw(int viewportW, int viewportH, float dt)
