@@ -57,6 +57,8 @@ public class Ds2HostAdaptersTests
         Assert.Equal((SpellBookPanel.SlotKind.Placed, 5),
             Ds2HostAdapters.Ds1SpellSlotFor(7));
         Assert.Equal(10, Ds2HostAdapters.BuildSpellSlots(null).Count);
+        Assert.False(QuestLogPanel.IsSecondaryQuest(new QuestEntry { Key = "quest_edgaar_basement" }));
+        Assert.True(QuestLogPanel.IsSecondaryQuest(new QuestEntry { Key = "quest_side_quest" }));
     }
 
     [Fact]

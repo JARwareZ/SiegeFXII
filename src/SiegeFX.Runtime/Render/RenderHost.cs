@@ -33637,6 +33637,7 @@ void main()
         _vendor.Open(def);
         if (UsesDs2Hud && EnsureDs2PanelRenderer() is not null && _ds2Store is not null)
         {
+            _ds2Character?.SetTab(Ds2CharacterTab.Inventory);
             _ds2Store.Open(def);
             _ds2Store.SellAllEnabled = ActiveInventory.Count > 0;
         }
@@ -37462,6 +37463,10 @@ void main()
     private bool CursorOverUiPanel(int mx, int my)
     {
         var sz = _window.FramebufferSize;
+        if (UsesDs2Hud && (Ds2CharacterOpen || _questLogOpen || _vendor.IsOpen
+            || _dialogue.IsOpen || _pauseMenu.IsOpen || _optionsMenu.IsOpen
+            || _saveDialog.IsOpen || _loadDialog.IsOpen || _handbook.IsOpen
+            || _aboutOpen || DefeatDialogActive)) return true;
         if (_inventoryOpen && _inventoryPanel.IsPointInPanel(mx, my, sz.X, sz.Y)) return true;
         var cr = _companionRowRect;
         if (_inventoryOpen && cr.W > 0
