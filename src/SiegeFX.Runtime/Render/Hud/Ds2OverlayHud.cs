@@ -10,7 +10,7 @@ namespace SiegeFX.Runtime.Render.Hud;
 /// (overhead names), chapter_message.gas (chapter cards) and
 /// radar_overlay.gas (map chrome). All chrome, fonts and UVs are DS2-authored.
 /// </summary>
-internal sealed class Ds2OverlayHud
+internal sealed partial class Ds2OverlayHud
 {
     internal const string BodyFont = "b_gui_fnt_12p_ringbearer-gold";
     internal const string RolloverFont = "b_gui_fnt_16p_ringbearer-gold";
