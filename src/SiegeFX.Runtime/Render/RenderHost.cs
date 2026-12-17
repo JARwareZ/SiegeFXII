@@ -55,6 +55,8 @@ public sealed partial class RenderHost : IDisposable
     // DS2 in-game HUD (data_bar + character_awp) on the DS2 play path.
     private Hud.Ds2Hud? _ds2Hud;
     private bool _ds2HudTried;
+    private Hud.Ds2OverlayHud? _ds2OverlayHud;
+    private bool _ds2OverlayHudTried;
     // Authentic DS2 modal panels (GAS chrome + DS2 textures/fonts).
     private Hud.Ds2PanelRenderer? _ds2PanelRenderer;
     private Hud.Ds2InGameMenu? _ds2InGameMenu;
@@ -3767,16 +3769,25 @@ public sealed partial class RenderHost : IDisposable
     private void FireChapterCard(string chapterKey)
     {
         if (!_chaptersShown.Add(chapterKey)) return;
-        // "chapter_7" → the authored two-digit card art b_gui_nis_ch07.
-        int us = chapterKey.LastIndexOf('_');
-        if (us < 0 || !int.TryParse(chapterKey[(us + 1)..], out var num)) return;
-        var tex = TryGetGuiTexture($"b_gui_nis_ch{num:00}");
-        if (tex is null)
+        if (UsesDs2Hud)
         {
-            Console.WriteLine($"[chapter] '{chapterKey}' card art b_gui_nis_ch{num:00} missing");
-            return;
+            _chapterCardTex = null;
+            _chapterKey = chapterKey;
         }
-        _chapterCardTex = tex;
+        else
+        {
+            // "chapter_7" → DS1 authored art b_gui_nis_ch07.
+            int us = chapterKey.LastIndexOf('_');
+            if (us < 0 || !int.TryParse(chapterKey[(us + 1)..], out var num)) return;
+            var tex = TryGetGuiTexture($"b_gui_nis_ch{num:00}");
+            if (tex is null)
+            {
+                Console.WriteLine($"[chapter] '{chapterKey}' card art b_gui_nis_ch{num:00} missing");
+                return;
+            }
+            _chapterCardTex = tex;
+            _chapterKey = chapterKey;
+        }
         _chapterTitleRemaining = ChapterTitleSeconds;
         // SC-CHAPTER-PRESENT — the authored interstitial dressing: a quick
         // screen dip under the card (interface_fade) and the chapter sting
@@ -5793,6 +5804,7 @@ public sealed partial class RenderHost : IDisposable
     // fade window (authored rect 181,111,437,367 on the 640×480 UI plane).
     // Comes up full, holds a beat, then slowly fades (~4-5s per user eyes).
     private GlTexture? _chapterCardTex;
+    private string _chapterKey = "";
     private float _chapterTitleRemaining;
     private const float ChapterTitleSeconds = 5f;
     private const float ChapterTitleFadeSeconds = 4f;
@@ -6202,6 +6214,11 @@ public sealed partial class RenderHost : IDisposable
     private void DrawMegaMapChrome(int vw, int vh)
     {
         if (_iconRenderer is null) return;
+        if (UsesDs2Hud)
+        {
+            EnsureDs2OverlayHud()?.DrawRadarOverlay(_iconRenderer, vw, vh);
+            return;
+        }
         var tl = TryGetGuiTexture("b_gui_ig_mnu_mmap_tl");
         var tr = TryGetGuiTexture("b_gui_ig_mnu_mmap_tr");
         var ll = TryGetGuiTexture("b_gui_ig_mnu_mmap_ll");
@@ -15084,6 +15101,24 @@ void main()
         return _ds2PanelRenderer;
     }
 
+    private Hud.Ds2OverlayHud? EnsureDs2OverlayHud()
+    {
+        if (_ds2OverlayHud is not null || _ds2OverlayHudTried
+            || _gl is null || _playResolver is null) return _ds2OverlayHud;
+        _ds2OverlayHudTried = true;
+        try
+        {
+            if (EnsureDs2PanelRenderer() is not { } r) return null;
+            _ds2OverlayHud = new Hud.Ds2OverlayHud(r);
+            if (_textRenderer is not null) _ds2OverlayHud.PrepareText(_textRenderer);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[ds2-overlay] init failed: {ex.Message}");
+        }
+        return _ds2OverlayHud;
+    }
+
     private byte[]? Ds2LogicPathBytes(string path)
     {
         try
@@ -19141,6 +19176,13 @@ void main()
             line2 = objective + counter;
         }
 
+        if (UsesDs2Hud)
+        {
+            EnsureDs2OverlayHud()?.DrawQuestTracker(_textRenderer, viewportW, viewportH,
+                title, line2);
+            return;
+        }
+
         int x = 12;
         int y = (int)(viewportH * 0.30f);
         var gold = new Vector4(1.00f, 0.85f, 0.40f, 0.95f);
@@ -19391,8 +19433,17 @@ void main()
                 // authored art carries the text: b_gui_nis_ch01 = "Chapter 1:
                 // Stonebridge". Later chapters (ch02..) fire when their
                 // regions become reachable.
-                _chapterCardTex = TryGetGuiTexture("b_gui_nis_ch01");
-                _chapterTitleRemaining = _chapterCardTex is not null ? ChapterTitleSeconds : 0f;
+                if (UsesDs2Hud)
+                {
+                    _chapterCardTex = null;
+                    _chapterKey = "chapter_1";
+                    _chapterTitleRemaining = ChapterTitleSeconds;
+                }
+                else
+                {
+                    _chapterCardTex = TryGetGuiTexture("b_gui_nis_ch01");
+                    _chapterTitleRemaining = _chapterCardTex is not null ? ChapterTitleSeconds : 0f;
+                }
             }
             return;
         }
@@ -29542,7 +29593,7 @@ void main()
                 new Vector4(0.10f, 0.95f, 0.15f, 0.95f));
         }
         // SC-OPTIONS-GAME — "Show Rollover Help" gates the hover readout.
-        if (_showTooltips && _hoverActor is { } ha)
+        if (_showTooltips && !UsesDs2Hud && _hoverActor is { } ha)
         {
             string name = ResolveMemberName(ha);
             var combat = ha.Actor.Combat;
@@ -29571,6 +29622,13 @@ void main()
             var ink = new Vector4(0.92f, 0.88f, 0.76f, 1f);
             string l1 = PileLabel(hp);
             string l2 = "Left-click to pick up item";
+            if (UsesDs2Hud)
+            {
+                if (_iconRenderer is not null)
+                    EnsureDs2OverlayHud()?.DrawHelpStrip(_iconRenderer, _textRenderer,
+                        vw, vh, l1, l2);
+                return;
+            }
             int w1 = _textRenderer.MeasureWidth(l1, fs);
             int w2 = _textRenderer.MeasureWidth(l2, fs);
             int baseY = vh - (int)(20 * fs) - _textRenderer.LineHeight * fs;
@@ -34967,6 +35025,23 @@ void main()
     /// Alt ground-item labels.</summary>
     private void DrawMemberLabels(int viewportW, int viewportH)
     {
+        if (UsesDs2Hud)
+        {
+            if (!_charLabelsVisible || _textRenderer is null || _party.Count == 0) return;
+            var ds2Label = EnsureDs2OverlayHud();
+            if (ds2Label is null) return;
+            foreach (var m in _party)
+            {
+                if (m.IsDead) continue;
+                var head = m.CurrentTransform.Translation + new Vector3(0f, 2.2f, 0f);
+                if (!ProjectToScreen(head, viewportW, viewportH, out int sx, out int sy)) continue;
+                var name = ReferenceEquals(m, _player) && !string.IsNullOrEmpty(_heroName)
+                    ? _heroName : ScreenNameOf(m.Actor.Template);
+                ds2Label.DrawMemberLabel(_iconRenderer, _textRenderer,
+                    viewportW, viewportH, sx, sy, name, 1f);
+            }
+            return;
+        }
         if (!_charLabelsVisible || _barRenderer is null || _textRenderer is null || _party.Count == 0) return;
         var ink = new Vector4(0.92f, 0.88f, 0.76f, 1f);
         foreach (var m in _party)
@@ -34992,6 +35067,24 @@ void main()
     /// "Character Labels" binding hides them.</summary>
     private void DrawMpPlayerLabels(int vw, int vh)
     {
+        if (UsesDs2Hud)
+        {
+            if (!_charLabelsVisible || !InMultiplayerGame || _mpNetSession is not { } ds2s
+                || _textRenderer is null || _nisPhase != NisPhase.Off) return;
+            var ds2Label = EnsureDs2OverlayHud();
+            if (ds2Label is null) return;
+            foreach (var a in _actors)
+            {
+                if (!a.IsRemotePlayer || a.IsDead) continue;
+                var head = a.CurrentTransform.Translation + new Vector3(0f, 2.2f, 0f);
+                if (!ProjectToScreen(head, vw, vh, out int sx, out int sy)) continue;
+                string name = _mpPlayerNames.TryGetValue(a.NetPlayerId, out var n) && n.Length > 0
+                    ? n : $"Player {a.NetPlayerId}";
+                ds2Label.DrawMemberLabel(_iconRenderer, _textRenderer, vw, vh, sx, sy, name,
+                    a.IsGhost ? 0.55f : 1f);
+            }
+            return;
+        }
         if (!_charLabelsVisible || !InMultiplayerGame || _mpNetSession is not { } s
             || _barRenderer is null || _textRenderer is null || _nisPhase != NisPhase.Off) return;
         var teams = new Dictionary<int, int>();
@@ -35057,25 +35150,8 @@ void main()
         if (UsesDs2Hud)
         {
             if (_player is null || _iconRenderer is null || _nisPhase != NisPhase.Off) return;
-            var ds2Combat = _player.Actor.Combat;
-            var ds2Stats = _player.Actor.Stats;
-            float ds2Hp = ds2Stats.MaxLife > 0f ? ds2Combat.CurrentLife / ds2Stats.MaxLife : 0f;
-            float ds2Mp = ds2Stats.MaxMana > 0f ? ds2Combat.CurrentMana / ds2Stats.MaxMana : 0f;
-            float ds2Xp = 0f;
-            if (_progression is not null)
-            {
-                long span = _progression.XpForNextLevel - _progression.XpForCurrentLevel;
-                if (span > 0) ds2Xp = (float)_progression.XpIntoCurrentLevel / span;
-            }
-            GlTexture? ds2Portrait = _playerPortraitLive;
-            if (ds2Portrait is null && !string.IsNullOrEmpty(_playerPortraitIconName))
-                ds2Portrait = _awpPortraitTex ??= TryGetGuiTexture(_playerPortraitIconName);
-            GlTexture? s1 = ResolveAwpSlotByWeaponClass("weapon_melee");
-            GlTexture? s2 = ResolveAwpSlotByWeaponClass("weapon_ranged");
-            GlTexture? s3 = ResolveAwpSlotIcon(AwpSpellIcon(_playerSpellbook?.Primary));
-            GlTexture? s4 = ResolveAwpSlotIcon(AwpSpellIcon(_playerSpellbook?.Secondary));
-            EnsureDs2Hud()?.DrawCharacterAwp(_iconRenderer, viewportW, viewportH,
-                ds2Portrait, ds2Hp, ds2Mp, ds2Xp, _activeAbilityIdx, s1, s2, s3, s4);
+            EnsureDs2Hud()?.DrawPartyAwp(_iconRenderer, viewportW, viewportH,
+                BuildDs2PartyMembers());
             return;
         }
         if (_player is null || _iconRenderer is null || _barRenderer is null || _textRenderer is null) return;
@@ -35292,6 +35368,74 @@ void main()
                                  viewportW, viewportH, MpBuildRosterRows());
         DrawMpChat(viewportW, viewportH);
         DrawMpTimer(viewportW, viewportH);
+    }
+
+    /// <summary>Collects the live party state for the DS2 character_awp
+    /// column: leader + recruited followers ordered by PartyIndex (up to 6),
+    /// resolving each member's portrait, vitals, XP and quick-slot icons.</summary>
+    private List<Hud.Ds2PartyMember> BuildDs2PartyMembers()
+    {
+        var members = new List<Hud.Ds2PartyMember>();
+        if (_player is null) return members;
+        void Add(ActorRenderState actor, bool isPlayer)
+        {
+            var c = actor.Actor.Combat;
+            var st = actor.Actor.Stats;
+            float hp = st.MaxLife > 0f ? c.CurrentLife / st.MaxLife : 0f;
+            float mp = st.MaxMana > 0f ? c.CurrentMana / st.MaxMana : 0f;
+            float xp = 0f;
+            if (isPlayer && _progression is not null)
+            {
+                long span = _progression.XpForNextLevel - _progression.XpForCurrentLevel;
+                if (span > 0) xp = (float)_progression.XpIntoCurrentLevel / span;
+            }
+            GlTexture? portrait = isPlayer
+                ? (_playerPortraitLive ?? (string.IsNullOrEmpty(_playerPortraitIconName)
+                    ? null : _awpPortraitTex ??= TryGetGuiTexture(_playerPortraitIconName)))
+                : ResolveMemberPortrait(actor.Actor.Template);
+            GlTexture? s1, s2, s3, s4;
+            int active;
+            if (isPlayer)
+            {
+                s1 = ResolveAwpSlotByWeaponClass("weapon_melee");
+                s2 = ResolveAwpSlotByWeaponClass("weapon_ranged");
+                s3 = ResolveAwpSlotIcon(AwpSpellIcon(_playerSpellbook?.Primary));
+                s4 = ResolveAwpSlotIcon(AwpSpellIcon(_playerSpellbook?.Secondary));
+                active = _activeAbilityIdx;
+            }
+            else
+            {
+                var eq = GetEquipmentDict(actor.PartyIndex);
+                s1 = ResolveWeaponSlotIcon(eq, "weapon_melee");
+                s2 = ResolveWeaponSlotIcon(eq, "weapon_ranged");
+                active = _memberActiveSlot.TryGetValue(actor.PartyIndex, out var ov)
+                    ? ov : (s1 is not null ? 0 : (s2 is not null ? 1 : -1));
+                s3 = null;
+                if (!string.IsNullOrWhiteSpace(actor.Actor.Stats.PrimarySpell)
+                    && _spellCatalog is not null
+                    && _spellCatalog.TryGet(actor.Actor.Stats.PrimarySpell!, out var mSp)
+                    && mSp is not null && !string.IsNullOrWhiteSpace(mSp.ActiveIcon))
+                    s3 = ResolveAwpSlotIcon(mSp.ActiveIcon);
+                s4 = null;
+                var book = _memberSpellbooks.TryGetValue(actor.PartyIndex, out var mbk)
+                    ? mbk : BookFor(actor.PartyIndex);
+                if (book?.Secondary is { } sec && !string.IsNullOrWhiteSpace(sec.ActiveIcon))
+                    s4 = ResolveAwpSlotIcon(sec.ActiveIcon);
+            }
+            bool dead = actor.IsDead || (c.IsDead && !c.Downed);
+            bool downed = c.Downed;
+            members.Add(new Hud.Ds2PartyMember(portrait, hp, mp, xp, active,
+                s1, s2, s3, s4, dead, downed,
+                _selectedPartyIdx.Contains(actor.PartyIndex),
+                hp <= 1f / 3f && !dead));
+        }
+        Add(_player, true);
+        foreach (var m in _party
+                     .Where(p => p.PartyIndex > 0 && !ReferenceEquals(p, _player))
+                     .OrderBy(p => p.PartyIndex)
+                     .Take(Hud.Ds2PartyLayout.MaxPartyRows - 1))
+            Add(m, false);
+        return members;
     }
 
     /// <summary>multiplayer_timer.gas: "Time Remaining:" and the clock in a
@@ -36516,6 +36660,7 @@ void main()
     //     (DS1 ships no bg layer; missing fill is just transparent).
     private void DrawOverheadStatusBars(int viewportW, int viewportH, Matrix4x4 viewProj)
     {
+        if (UsesDs2Hud) { DrawDs2StatusOverlays(viewportW, viewportH, viewProj); return; }
         if (!_overheadBarsVisible) return;
         if (_iconRenderer is null || _barRenderer is null) return;
         if (!_statusBarsLoaded)
@@ -36592,6 +36737,47 @@ void main()
                                 MpGasU0, MpGasV0, MpGasU1, MpGasV1, dim, border);
             }
         }
+    }
+
+    /// <summary>DS2 status overlays: party overhead HP/MP strips from
+    /// status_bars.gas and the top-center enemy_status.gas frame for the
+    /// hovered hostile. Uses authored DS2 textures instead of the missing
+    /// DS1 b_gui_ig_mnu_status_bars atlas.</summary>
+    private void DrawDs2StatusOverlays(int vw, int vh, Matrix4x4 vp)
+    {
+        if (_iconRenderer is null || _player is null) return;
+        var bars = new List<Hud.Ds2OverheadBar>();
+        if (_overheadBarsVisible)
+        {
+            foreach (var s in _actors)
+            {
+                if (s.IsDead || s.IsPlayer || !s.IsPartyMember) continue;
+                var st = s.Actor.Stats;
+                if (st.MaxLife <= 0f) continue;
+                var head = s.CurrentTransform.Translation + new Vector3(0f, 2.6f, 0f);
+                var clip = Vector4.Transform(new Vector4(head, 1f), vp);
+                if (clip.W <= 0.01f) continue;
+                float ndcX = clip.X / clip.W, ndcY = clip.Y / clip.W;
+                if (ndcX < -1.2f || ndcX > 1.2f || ndcY < -1.2f || ndcY > 1.2f) continue;
+                var c = s.Actor.Combat;
+                bars.Add(new Hud.Ds2OverheadBar(
+                    (int)MathF.Round((ndcX + 1f) * 0.5f * vw),
+                    (int)MathF.Round((1f - ndcY) * 0.5f * vh),
+                    Math.Clamp(st.MaxLife > 0f ? c.CurrentLife / st.MaxLife : 0f, 0f, 1f),
+                    Math.Clamp(st.MaxMana > 0f ? c.CurrentMana / st.MaxMana : 0f, 0f, 1f),
+                    st.MaxMana > 0f));
+            }
+        }
+        var ds2 = EnsureDs2Hud();
+        var overlay = EnsureDs2OverlayHud();
+        ds2?.DrawOverheadStatusBars(_iconRenderer, vw, vh, bars);
+        if (!_showTooltips || _hoverActor is not { } ha
+            || ha.IsPlayer || ha.IsPartyMember) return;
+        var hs = ha.Actor.Stats;
+        if (hs.MaxLife <= 0f) return;
+        float frac = Math.Clamp(ha.Actor.Combat.CurrentLife / hs.MaxLife, 0f, 1f);
+        ds2?.DrawEnemyStatus(_iconRenderer, _textRenderer, vw, vh,
+            ResolveMemberName(ha), frac, hs.MaxLife);
     }
 
     /// <summary>Render one overhead bar: dim bg full-width, textured fill
@@ -36848,6 +37034,13 @@ void main()
     private void DrawHoverCard(int vw, int vh, List<(string Text, Vector4 Color)> lines)
     {
         if (_textRenderer is null || lines.Count == 0) return;
+        if (UsesDs2Hud)
+        {
+            if (_iconRenderer is null) return;
+            EnsureDs2OverlayHud()?.DrawHoverCard(_iconRenderer, _textRenderer, vw, vh,
+                (int)_currentMousePos.X, (int)_currentMousePos.Y, lines);
+            return;
+        }
         int mx = (int)_currentMousePos.X, my = (int)_currentMousePos.Y;
         const int lineH = 13, pad = 10;
         int wpx = 0;
@@ -36893,11 +37086,12 @@ void main()
             || _optionsMenu.IsOpen || _saveDialog.IsOpen || _loadDialog.IsOpen
             || _handbook.IsOpen || _aboutOpen || DefeatDialogActive) return true;
         // The always-on AWP box (its hover tracker already knows).
-        if (_awpHover != Hud.CharacterAwp.HitTarget.None) return true;
+        if (!UsesDs2Hud && _awpHover != Hud.CharacterAwp.HitTarget.None) return true;
         // The always-on field-commands cluster (bottom right).
-        if (_fieldPanel.HitTest(mx, my, sz.X, sz.Y, _fcMinimized, _fcCommandsCollapsed,
-                                showChat: _mpNetSession is not null)
-            != Hud.FieldCommandsPanel.Action.None) return true;
+        if (!UsesDs2Hud
+            && _fieldPanel.HitTest(mx, my, sz.X, sz.Y, _fcMinimized, _fcCommandsCollapsed,
+                                   showChat: _mpNetSession is not null)
+               != Hud.FieldCommandsPanel.Action.None) return true;
         // SC-MP-PLAYERS — the roster dialog owns the cursor while open.
         if (_mpPlayersPanel.IsPointInPanel(mx, my, sz.X, sz.Y)) return true;
         return false;
@@ -37001,7 +37195,7 @@ void main()
 
         // Team-portrait strip — each companion cell mirrors the portrait
         // treatment with THEIR vitals + the authored guard line.
-        if (_party.Count > 1 || PlayerSummon is not null)
+        if (!UsesDs2Hud && (_party.Count > 1 || PlayerSummon is not null))
         {
             var followers = _party.Where(p => p.PartyIndex > 0)
                                   .OrderBy(p => p.PartyIndex).ToList();
@@ -37025,8 +37219,9 @@ void main()
         // does (cycle buttons name the ACTIVE order; follow reads on/off;
         // min/max swap with the fold they'd perform).
         {
-            var fcHit = _fieldPanel.HitTest(mx, my, vw, vh, _fcMinimized, _fcCommandsCollapsed,
-                                            showChat: _mpNetSession is not null);
+            var fcHit = UsesDs2Hud ? Hud.FieldCommandsPanel.Action.None
+                : _fieldPanel.HitTest(mx, my, vw, vh, _fcMinimized, _fcCommandsCollapsed,
+                                      showChat: _mpNetSession is not null);
             if (fcHit != Hud.FieldCommandsPanel.Action.None)
             {
                 var d = FcDisplayMember();
@@ -37266,6 +37461,12 @@ void main()
         var help = ComputeBottomHelp(vw, vh);
         if (help is null) return;
         var (l1, c1, l2) = help.Value;
+        if (UsesDs2Hud)
+        {
+            if (_iconRenderer is null) return;
+            EnsureDs2OverlayHud()?.DrawHelpStrip(_iconRenderer, _textRenderer, vw, vh, l1, l2);
+            return;
+        }
         const int lineH = 14;
         int linesN = l2 is null ? 1 : 2;
         int bandH = linesN * lineH + 8;
@@ -44386,7 +44587,17 @@ void main()
             // to read" backdrop — with the lines LEFT-ALIGNED inside it,
             // parchment ink, stacked newest-last. Carries screenshot
             // confirmations, skill/attribute level-ups, and quest notices.
-            if (_gameMessages.Count > 0 && _barRenderer is not null)
+            if (UsesDs2Hud)
+            {
+                if (_gameMessages.Count > 0 && _textRenderer is not null
+                    && EnsureDs2OverlayHud() is { } ds2Msg)
+                {
+                    var live = _gameMessages
+                        .Select(m => (m.Text, MathF.Min(1f, m.Remaining / 0.8f))).ToList();
+                    ds2Msg.DrawMessages(_iconRenderer, _textRenderer, size.X, size.Y, live);
+                }
+            }
+            else if (_gameMessages.Count > 0 && _barRenderer is not null)
             {
                 float hs = Hud.HudScale.Hud(size.Y);
                 int fscale = Math.Max(1, (int)MathF.Round(hs));
@@ -44419,7 +44630,23 @@ void main()
             // SC-KEY-AUDIT — the chat-history scrollback panel (PageUp opens
             // and pages older lines; PageDown pages back down and closes at
             // the bottom; End clears). Draws under the live strip.
-            if (_msgHistoryOpen && _gameMsgLog.Count > 0 && _barRenderer is not null)
+            if (UsesDs2Hud)
+            {
+                if (_msgHistoryOpen && _gameMsgLog.Count > 0 && _textRenderer is not null
+                    && EnsureDs2OverlayHud() is { } ds2Hist)
+                {
+                    int rows2 = Math.Min(MsgHistoryVisible, _gameMsgLog.Count);
+                    int maxScroll = Math.Max(0, _gameMsgLog.Count - rows2);
+                    _msgHistoryScroll = Math.Clamp(_msgHistoryScroll, 0, maxScroll);
+                    int first2 = _gameMsgLog.Count - rows2 - _msgHistoryScroll;
+                    var visRows = new List<string>(rows2);
+                    for (int i = 0; i < rows2; i++) visRows.Add(_gameMsgLog[first2 + i]);
+                    string head = $"Message History ({_gameMsgLog.Count}){(_gameMsgLocked ? "  [LOCKED]" : "")}";
+                    ds2Hist.DrawMessageHistory(_iconRenderer, _textRenderer,
+                        size.X, size.Y, head, visRows);
+                }
+            }
+            else if (_msgHistoryOpen && _gameMsgLog.Count > 0 && _barRenderer is not null)
             {
                 float hs2 = Hud.HudScale.Hud(size.Y);
                 int fs2 = Math.Max(1, (int)MathF.Round(hs2));
@@ -44454,20 +44681,24 @@ void main()
             // linear fade over the last ChapterTitleFadeSeconds. Sized from
             // the authored 256px window on the 640×480 UI plane, centered at
             // the authored spot (~screen center).
-            if (_chapterTitleRemaining > 0f && _chapterCardTex is not null
-                && _iconRenderer is not null)
+            if (_chapterTitleRemaining > 0f)
             {
                 float a = MathF.Min(1f, _chapterTitleRemaining / ChapterTitleFadeSeconds);
-                // Scale with the SHARED clamped HUD scale (BaseMax cap + the
-                // user's UI-Scale knob) — raw vh/480 blew the 256px art up
-                // fuzzy on 1440p/4K and ignored the knob every other HUD
-                // element honors.
-                float hs = Hud.HudScale.Hud(size.Y);
-                int side = (int)MathF.Round(256f * hs);
-                int cx = (size.X - side) / 2;
-                int cy = (int)MathF.Round(size.Y * (239f / 480f)) - side / 2;
-                _iconRenderer.DrawIcon(size.X, size.Y, _chapterCardTex, cx, cy, side, side,
-                    new Vector4(1f, 1f, 1f, a));
+                if (UsesDs2Hud)
+                {
+                    if (_iconRenderer is not null && _textRenderer is not null)
+                        EnsureDs2OverlayHud()?.DrawChapterMessage(
+                            _iconRenderer, _textRenderer, size.X, size.Y, _chapterKey, a);
+                }
+                else if (_chapterCardTex is not null && _iconRenderer is not null)
+                {
+                    float hs = Hud.HudScale.Hud(size.Y);
+                    int side = (int)MathF.Round(256f * hs);
+                    int cx = (size.X - side) / 2;
+                    int cy = (int)MathF.Round(size.Y * (239f / 480f)) - side / 2;
+                    _iconRenderer.DrawIcon(size.X, size.Y, _chapterCardTex, cx, cy, side, side,
+                        new Vector4(1f, 1f, 1f, a));
+                }
             }
 
             // DS1 save-confirmation banner — a dark status bar near the top
@@ -44479,6 +44710,13 @@ void main()
             {
                 _ds2SaveLoad.DrawQuickSave(ds2QuickR, _iconRenderer, _textRenderer,
                     size.X, size.Y, Math.Clamp(_ds2QuickSaveTimer / 0.3f, 0f, 1f));
+            }
+            else if (UsesDs2Hud && _saveToastRemaining > 0f && _saveToastText.Length > 0)
+            {
+                if (_textRenderer is not null)
+                    EnsureDs2OverlayHud()?.DrawSaveToast(_iconRenderer, _textRenderer,
+                        size.X, size.Y, _saveToastText,
+                        MathF.Min(1f, _saveToastRemaining / 0.8f));
             }
             else if (_saveToastRemaining > 0f && _barRenderer is not null && _saveToastText.Length > 0)
             {
