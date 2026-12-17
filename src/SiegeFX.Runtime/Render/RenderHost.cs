@@ -36769,13 +36769,13 @@ void main()
             }
         }
         var ds2 = EnsureDs2Hud();
+        var overlay = EnsureDs2OverlayHud();
         ds2?.DrawOverheadStatusBars(_iconRenderer, vw, vh, bars);
         if (!_showTooltips || _hoverActor is not { } ha
             || ha.IsPlayer || ha.IsPartyMember) return;
         var hs = ha.Actor.Stats;
         if (hs.MaxLife <= 0f) return;
         float frac = Math.Clamp(ha.Actor.Combat.CurrentLife / hs.MaxLife, 0f, 1f);
-        EnsureDs2OverlayHud();
         ds2?.DrawEnemyStatus(_iconRenderer, _textRenderer, vw, vh,
             ResolveMemberName(ha), frac, hs.MaxLife);
     }
