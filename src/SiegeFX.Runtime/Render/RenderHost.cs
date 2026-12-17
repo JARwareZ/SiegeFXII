@@ -29593,7 +29593,7 @@ void main()
                 new Vector4(0.10f, 0.95f, 0.15f, 0.95f));
         }
         // SC-OPTIONS-GAME — "Show Rollover Help" gates the hover readout.
-        if (_showTooltips && _hoverActor is { } ha)
+        if (_showTooltips && !UsesDs2Hud && _hoverActor is { } ha)
         {
             string name = ResolveMemberName(ha);
             var combat = ha.Actor.Combat;
@@ -29622,6 +29622,13 @@ void main()
             var ink = new Vector4(0.92f, 0.88f, 0.76f, 1f);
             string l1 = PileLabel(hp);
             string l2 = "Left-click to pick up item";
+            if (UsesDs2Hud)
+            {
+                if (_iconRenderer is not null)
+                    EnsureDs2OverlayHud()?.DrawHelpStrip(_iconRenderer, _textRenderer,
+                        vw, vh, l1, l2);
+                return;
+            }
             int w1 = _textRenderer.MeasureWidth(l1, fs);
             int w2 = _textRenderer.MeasureWidth(l2, fs);
             int baseY = vh - (int)(20 * fs) - _textRenderer.LineHeight * fs;
