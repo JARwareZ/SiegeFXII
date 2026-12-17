@@ -52,12 +52,13 @@ uniform vec3 uDirColor[4];
 uniform int uPointCount;
 uniform vec3 uPointPos[8];
 uniform vec3 uPointColor[8];
-uniform vec2 uPointRadius[8];
+uniform vec3 uPointRadius[8];
 uniform int uSpotCount;
 uniform vec3 uSpotPos[8];
 uniform vec3 uSpotDir[8];
 uniform vec3 uSpotColor[8];
-uniform vec4 uSpotParams[8];
+uniform vec3 uSpotParams[8];
+uniform vec3 uSpotOuter[8];
 out vec4 FragColor;
 void main()
 {
@@ -89,7 +90,7 @@ void main()
                 max(uSpotParams[i].y, uSpotParams[i].x + 0.01), dist);
             if (att <= 0.001) continue;
             float cosA = dot(normalize(-toL), normalize(uSpotDir[i]));
-            float cone = smoothstep(uSpotParams[i].w, uSpotParams[i].z, cosA);
+            float cone = smoothstep(uSpotOuter[i].x, uSpotParams[i].z, cosA);
             float ndl = max(dot(N, normalize(toL)), 0.0);
             lighting += uSpotColor[i] * ndl * att * cone;
         }
