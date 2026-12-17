@@ -49,6 +49,10 @@ public sealed partial class RenderHost : IDisposable
     private readonly string? _ds2ResourcesDir;
     private Hud.Ds2MenuScene? _ds2Menu;
     private bool _ds2MenuActive;
+    // Debug smoke capture: SIEGEFX_DS2_SCREENSHOT=<png> writes one hidden-
+    // window frame of the active DS2 frontend screen and closes.
+    private string? _ds2DebugShotPath;
+    private int _ds2DebugShotFrames = -1;
     private TankFile? _ds2MenuLogicTank;
     private TankFile? _ds2MenuObjectsTank;
     private TankFile? _ds2MenuLanguageTank;
@@ -15591,6 +15595,45 @@ void main()
         }
     }
 
+    private void CaptureDs2DebugShot()
+    {
+        if (_gl is null || _window is null || string.IsNullOrWhiteSpace(_ds2DebugShotPath)) return;
+        try
+        {
+            var size = _window.FramebufferSize;
+            int w = size.X, h = size.Y;
+            var rgb = new byte[w * h * 3];
+            _gl.PixelStore(GLEnum.PackAlignment, 1);
+            unsafe
+            {
+                fixed (byte* p = rgb)
+                    _gl.ReadPixels(0, 0, (uint)w, (uint)h, GLEnum.Rgb, GLEnum.UnsignedByte, p);
+            }
+            var rgba = new byte[w * h * 4];
+            for (int y = 0; y < h; y++)
+            {
+                int src = (h - 1 - y) * w * 3, dst = y * w * 4;
+                for (int x = 0; x < w; x++)
+                {
+                    rgba[dst++] = rgb[src++];
+                    rgba[dst++] = rgb[src++];
+                    rgba[dst++] = rgb[src++];
+                    rgba[dst++] = 255;
+                }
+            }
+            var dir = Path.GetDirectoryName(Path.GetFullPath(_ds2DebugShotPath));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            using (var fs = File.Create(_ds2DebugShotPath))
+                SiegeFX.Core.IO.Png.EncodeRgba(fs, rgba, w, h);
+            Console.WriteLine($"[ds2-frontend] screenshot -> {_ds2DebugShotPath} ({w}x{h})");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[ds2-frontend] screenshot failed: {ex.Message}");
+        }
+        _window.Close();
+    }
+
     private void LoadDs2Menu(string ds2ResourcesDir)
     {
         if (_gl is null) return;
@@ -15627,6 +15670,8 @@ void main()
                 else
                     Console.WriteLine($"[ds2-frontend] SIEGEFX_DS2_SCREEN='{debugScreen}' unknown; ignored");
             }
+            _ds2DebugShotPath = Environment.GetEnvironmentVariable("SIEGEFX_DS2_SCREENSHOT");
+            if (!string.IsNullOrWhiteSpace(_ds2DebugShotPath)) _ds2DebugShotFrames = 4;
             Console.WriteLine($"[ds2] menu: parsed main_menu.gas: {_ds2Menu.WidgetCount} widgets, {_ds2Menu.Controller.ActionableCount} actionable buttons");
             Console.WriteLine($"[ds2] menu: scene active — {_ds2Menu.TextureCount} DS2 textures, {_ds2Menu.FontCount} DS2 fonts; background=b_gui_fe_mn_back02, panel=b_gui_fe_mn_main-bk, logo=b_gui_fe_mn_logo");
             Console.WriteLine($"[ds2] menu: Single Player opens the real frontend screens; SIEGEFX_DS2_SKIP_MENU=1 bypasses the menu");
@@ -43087,6 +43132,8 @@ void main()
             {
                 _gl.Viewport(0, 0, (uint)Math.Max(1, size.X), (uint)Math.Max(1, size.Y));
                 _ds2Menu.Draw(_barRenderer, _textRenderer, _iconRenderer, size.X, size.Y, (float)dt);
+                if (_ds2DebugShotFrames > 0 && --_ds2DebugShotFrames == 0)
+                    CaptureDs2DebugShot();
             }
             return;
         }
