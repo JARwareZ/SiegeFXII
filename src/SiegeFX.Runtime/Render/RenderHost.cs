@@ -12698,13 +12698,45 @@ void main()
                 if (_saveDialog.IsOpen && btn == MouseButton.Left)
                 {
                     var fb = _window.FramebufferSize;
-                    _saveDialog.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y);
+                    var mp = MousePx(m);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2SaveD && _ds2SaveLoad is not null)
+                    {
+                        _ds2SavePressed = null;
+                        var btnHit = _ds2SaveLoad.HitButton(ds2SaveD, fb.X, fb.Y, mp.X, mp.Y,
+                            _saveDialog.Selected is not null);
+                        if (btnHit is not null)
+                            _ds2SavePressed = btnHit.Name;
+                        else
+                        {
+                            int count = SiegeFX.Core.Save.SaveStore.ListSaves().Count;
+                            int row = _ds2SaveLoad.HitRow(fb.X, fb.Y, mp.X, mp.Y, false, count);
+                            if (row >= 0) OnDs2SelectSaveLoadRow(false, row, fb.X, fb.Y);
+                        }
+                    }
+                    else
+                        _saveDialog.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y);
                     return;
                 }
                 if (_loadDialog.IsOpen && btn == MouseButton.Left)
                 {
                     var fb = _window.FramebufferSize;
-                    _loadDialog.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y);
+                    var mp = MousePx(m);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2LoadD && _ds2SaveLoad is not null)
+                    {
+                        _ds2LoadPressed = null;
+                        var btnHit = _ds2SaveLoad.HitButton(ds2LoadD, fb.X, fb.Y, mp.X, mp.Y,
+                            _loadDialog.Selected is not null);
+                        if (btnHit is not null)
+                            _ds2LoadPressed = btnHit.Name;
+                        else
+                        {
+                            int count = SiegeFX.Core.Save.SaveStore.ListSaves().Count;
+                            int row = _ds2SaveLoad.HitRow(fb.X, fb.Y, mp.X, mp.Y, true, count);
+                            if (row >= 0) OnDs2SelectSaveLoadRow(true, row, fb.X, fb.Y);
+                        }
+                    }
+                    else
+                        _loadDialog.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y);
                     return;
                 }
                 if (_handbook.IsOpen && btn == MouseButton.Left)
@@ -13986,15 +14018,55 @@ void main()
                 if (_saveDialog.IsOpen && btn == MouseButton.Left)
                 {
                     var fb = _window.FramebufferSize;
-                    HandleSaveDialogResult(
-                        _saveDialog.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y));
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2SaveU && _ds2SaveLoad is not null)
+                    {
+                        var mp = MousePx(m);
+                        var hit = _ds2SaveLoad.HitButton(ds2SaveU, fb.X, fb.Y, mp.X, mp.Y,
+                            _saveDialog.Selected is not null)?.Name;
+                        var pressed = _ds2SavePressed;
+                        _ds2SavePressed = null;
+                        if (hit is not null && hit == pressed)
+                        {
+                            var result = hit switch
+                            {
+                                "button_save_okay" => SaveGameDialog.Result.Save,
+                                "button_save_delete" => SaveGameDialog.Result.Delete,
+                                "button_save_cancel" => SaveGameDialog.Result.Cancel,
+                                _ => SaveGameDialog.Result.None,
+                            };
+                            HandleSaveDialogResult(result);
+                        }
+                    }
+                    else
+                        HandleSaveDialogResult(
+                            _saveDialog.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y));
                     return;
                 }
                 if (_loadDialog.IsOpen && btn == MouseButton.Left)
                 {
                     var fb = _window.FramebufferSize;
-                    HandleLoadDialogResult(
-                        _loadDialog.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y));
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2LoadU && _ds2SaveLoad is not null)
+                    {
+                        var mp = MousePx(m);
+                        var hit = _ds2SaveLoad.HitButton(ds2LoadU, fb.X, fb.Y, mp.X, mp.Y,
+                            _loadDialog.Selected is not null)?.Name;
+                        var pressed = _ds2LoadPressed;
+                        _ds2LoadPressed = null;
+                        if (hit is not null && hit == pressed)
+                        {
+                            var result = hit switch
+                            {
+                                "button_save_okay" => LoadGameDialog.Result.Load,
+                                "button_save_delete" => LoadGameDialog.Result.Delete,
+                                "button_save_cancel" => LoadGameDialog.Result.Cancel,
+                                _ => LoadGameDialog.Result.None,
+                            };
+                            HandleLoadDialogResult(result);
+                        }
+                    }
+                    else
+                        HandleLoadDialogResult(
+                            _loadDialog.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y));
                     return;
                 }
                 if (_handbook.IsOpen && btn == MouseButton.Left)
@@ -14292,12 +14364,26 @@ void main()
                 if (_saveDialog.IsOpen)
                 {
                     var fb = _window.FramebufferSize;
-                    _saveDialog.OnMouseMove((int)pos.X, (int)pos.Y, fb.X, fb.Y);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2SaveM && _ds2SaveLoad is not null)
+                    {
+                        var mp = ToFramebufferPx(pos);
+                        _ds2SaveHover = _ds2SaveLoad.HitButton(ds2SaveM, fb.X, fb.Y, mp.X, mp.Y,
+                            _saveDialog.Selected is not null)?.Name;
+                    }
+                    else
+                        _saveDialog.OnMouseMove((int)pos.X, (int)pos.Y, fb.X, fb.Y);
                 }
                 if (_loadDialog.IsOpen)
                 {
                     var fb = _window.FramebufferSize;
-                    _loadDialog.OnMouseMove((int)pos.X, (int)pos.Y, fb.X, fb.Y);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2LoadM && _ds2SaveLoad is not null)
+                    {
+                        var mp = ToFramebufferPx(pos);
+                        _ds2LoadHover = _ds2SaveLoad.HitButton(ds2LoadM, fb.X, fb.Y, mp.X, mp.Y,
+                            _loadDialog.Selected is not null)?.Name;
+                    }
+                    else
+                        _loadDialog.OnMouseMove((int)pos.X, (int)pos.Y, fb.X, fb.Y);
                 }
                 // SC-DEFEAT — YES/NO/HELP hover states.
                 if (DefeatDialogActive)
@@ -14471,10 +14557,36 @@ void main()
                 }
                 // Save Game list scrolls with the wheel; consume it so the
                 // camera doesn't also zoom behind the modal.
-                if (_saveDialog.IsOpen) { _saveDialog.OnScroll(wheel.Y); return; }
+                if (_saveDialog.IsOpen)
+                {
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2SaveS && _ds2SaveLoad is not null)
+                    {
+                        var fb = _window.FramebufferSize;
+                        int count = SiegeFX.Core.Save.SaveStore.ListSaves().Count;
+                        _ds2SaveLoad.Scroll(ds2SaveS, fb.X, fb.Y, false, (int)MathF.Sign(wheel.Y), count);
+                        _saveDialog.OnScroll(wheel.Y);
+                        _ds2SaveMirrorScroll = Math.Clamp(_ds2SaveMirrorScroll - (int)MathF.Sign(wheel.Y),
+                            0, Math.Max(0, count - Ds2ExistingVisibleRows(false, fb.X, fb.Y)));
+                    }
+                    else _saveDialog.OnScroll(wheel.Y);
+                    return;
+                }
                 if (_mpStaging.IsActive) { _mpStaging.OnWheel(wheel.Y > 0 ? 1 : wheel.Y < 0 ? -1 : 0); return; }
                 if (_mpSession.IsActive) { _mpSession.OnWheel(wheel.Y > 0 ? 1 : wheel.Y < 0 ? -1 : 0); return; }
-                if (_loadDialog.IsOpen) { _loadDialog.OnScroll(wheel.Y); return; }
+                if (_loadDialog.IsOpen)
+                {
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2LoadS && _ds2SaveLoad is not null)
+                    {
+                        var fb = _window.FramebufferSize;
+                        int count = SiegeFX.Core.Save.SaveStore.ListSaves().Count;
+                        _ds2SaveLoad.Scroll(ds2LoadS, fb.X, fb.Y, true, (int)MathF.Sign(wheel.Y), count);
+                        _loadDialog.OnScroll(wheel.Y);
+                        _ds2LoadMirrorScroll = Math.Clamp(_ds2LoadMirrorScroll - (int)MathF.Sign(wheel.Y),
+                            0, Math.Max(0, count - Ds2ExistingVisibleRows(true, fb.X, fb.Y)));
+                    }
+                    else _loadDialog.OnScroll(wheel.Y);
+                    return;
+                }
                 // SC-OPTIONS-REBIND — the Hotkeys bindings list scrolls
                 // with the wheel while the Options menu is up.
                 if (_optionsMenu.IsOpen)
