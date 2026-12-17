@@ -5937,6 +5937,7 @@ public sealed partial class RenderHost : IDisposable
         {
             Console.Error.WriteLine($"  save: failed -- {ex.Message}");
         }
+        _ds2QuickSaveTimer = 1.2f;
     }
 
     /// <summary>Open DS1's Save Game window. Enumerates existing saves for the
@@ -42100,6 +42101,7 @@ void main()
         if (_diagMode) DiagRecordFrame(dt);
         ReconcileTradeInventory();
         if (_saveToastRemaining > 0f) _saveToastRemaining -= (float)dt;
+        if (_ds2QuickSaveTimer > 0f) _ds2QuickSaveTimer = MathF.Max(0f, _ds2QuickSaveTimer - (float)dt);
         // SC-MSG-STRIP / SC-CHAPTER-TITLE — tick + prune the message lines
         // and the chapter card.
         // SC-KEY-AUDIT — ScrollLock pins the strip: no expiry while locked.
@@ -44383,7 +44385,13 @@ void main()
             // ("Game 'X' saved successfully."), the same slot DS1 uses for
             // journal notices. Times out with a short fade; independent of
             // _player so it also shows on a viewer-mode save.
-            if (_saveToastRemaining > 0f && _barRenderer is not null && _saveToastText.Length > 0)
+            if (UsesDs2Hud && _ds2QuickSaveTimer > 0f
+                && EnsureDs2PanelRenderer() is { } ds2QuickR && _ds2SaveLoad is not null)
+            {
+                _ds2SaveLoad.DrawQuickSave(ds2QuickR, _iconRenderer, _textRenderer,
+                    size.X, size.Y, Math.Clamp(_ds2QuickSaveTimer / 0.3f, 0f, 1f));
+            }
+            else if (_saveToastRemaining > 0f && _barRenderer is not null && _saveToastText.Length > 0)
             {
                 float hs = Hud.HudScale.Hud(size.Y);
                 int fscale = Math.Max(1, (int)MathF.Round(hs));
