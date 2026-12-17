@@ -31,7 +31,8 @@ internal sealed partial class Ds2PanelRenderer
         var xf = Transform(doc, vw, vh);
         foreach (var w in doc.Widgets)
         {
-            if (!w.Visible || state.Visible?.Invoke(w) == false) continue;
+            bool? stateVisible = state.Visible?.Invoke(w);
+            if (!(stateVisible ?? w.Visible)) continue;
             bool disabled = state.Disabled?.Invoke(w) ?? !w.Enabled;
             bool checkedNow = state.Checked?.Invoke(w) ?? w.Active;
             bool hover = state.HoverName is not null

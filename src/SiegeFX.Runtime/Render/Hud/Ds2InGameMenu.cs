@@ -131,7 +131,7 @@ internal sealed class Ds2InGameMenu
                 if (w.Name is "text_disable_dialog") return false;
                 if (w.Name is "dialog_button_left" or "dialog_button_right") return !notice;
                 if (w.Name == "dialog_button_center") return notice;
-                return true;
+                return w.Visible;
             },
             Text = w => w.Name == "dialog_text_box" ? body : null,
         };

@@ -31,7 +31,8 @@ internal sealed partial class Ds2SaveLoadModals
         {
             HoverName = hoverName,
             PressedName = pressedName,
-            Visible = w => !load || !w.HasGroup("save_group") && !w.Name.StartsWith("loadsave_game_name_edit", StringComparison.Ordinal),
+            Visible = w => w.Visible && (!load || !w.HasGroup("save_group")
+                && !w.Name.StartsWith("loadsave_game_name_edit", StringComparison.Ordinal)),
             Disabled = w => w.Name == "button_save_delete" && !hasSelection,
             Text = w => w.Name switch
             {

@@ -85,7 +85,7 @@ internal sealed class Ds2WorldTipPanel
                     if (w.HasGroup("tip_bullet_" + i) || w.Name == "text_box_bullet_" + i) return on;
                 }
                 if (w.Name == "text_box_tip") return n == 0 && tip is not null;
-                return true;
+                return w.Visible;
             },
             Text = w => texts.TryGetValue(w.Name, out var t) ? t : null,
         };

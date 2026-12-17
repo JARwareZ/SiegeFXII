@@ -62,7 +62,7 @@ internal sealed class Ds2DefeatVictory
         if (dimT <= 0.4f) return;
         var menuState = new Ds2PanelState
         {
-            Visible = w => w.Name is not ("defeat_background" or "button_respawn" or "text_respawn"),
+            Visible = w => w.Visible && w.Name is not ("defeat_background" or "button_respawn" or "text_respawn"),
         };
         r.DrawDocument(icons, text, null, _defeatMenu, vw, vh, menuState);
         if (!showDialog) return;
@@ -72,8 +72,8 @@ internal sealed class Ds2DefeatVictory
         var state = new Ds2PanelState
         {
             HoverName = hover, PressedName = pressed,
-            Visible = w => multiplayer || w.Name is not ("button_ok" or "button_yes_2" or "button_no_2"
-                or "text_yes_2" or "text_no_2" or "backend_button_ok_text"),
+            Visible = w => (multiplayer || w.Name is not ("button_ok" or "button_yes_2" or "button_no_2"
+                or "text_yes_2" or "text_no_2" or "backend_button_ok_text")) && w.Visible,
             Text = w => w.Name == "text_defeat_game" ? DefeatQuestion : null,
         };
         r.DrawDocument(icons, text, null, dialog, vw, vh, state);
