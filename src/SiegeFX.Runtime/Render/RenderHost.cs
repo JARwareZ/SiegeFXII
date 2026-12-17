@@ -33629,16 +33629,17 @@ void main()
     private bool _inventoryAutoOpenedForTrade;
     private void OpenVendorPanel(SiegeFX.Core.Actors.VendorDefinition def)
     {
-        if (!_inventoryOpen)
+        bool ds2Store = UsesDs2Hud && EnsureDs2PanelRenderer() is not null && _ds2Store is not null;
+        if (!ds2Store && !_inventoryOpen)
         {
             _inventoryOpen = true;
             _inventoryAutoOpenedForTrade = true;
         }
         _vendor.Open(def);
-        if (UsesDs2Hud && EnsureDs2PanelRenderer() is not null && _ds2Store is not null)
+        if (ds2Store)
         {
             _ds2Character?.SetTab(Ds2CharacterTab.Inventory);
-            _ds2Store.Open(def);
+            _ds2Store!.Open(def);
             _ds2Store.SellAllEnabled = ActiveInventory.Count > 0;
         }
     }
