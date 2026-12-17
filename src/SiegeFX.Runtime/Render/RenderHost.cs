@@ -44628,7 +44628,23 @@ void main()
             // SC-KEY-AUDIT — the chat-history scrollback panel (PageUp opens
             // and pages older lines; PageDown pages back down and closes at
             // the bottom; End clears). Draws under the live strip.
-            if (_msgHistoryOpen && _gameMsgLog.Count > 0 && _barRenderer is not null)
+            if (UsesDs2Hud)
+            {
+                if (_msgHistoryOpen && _gameMsgLog.Count > 0 && _textRenderer is not null
+                    && EnsureDs2OverlayHud() is { } ds2Hist)
+                {
+                    int rows2 = Math.Min(MsgHistoryVisible, _gameMsgLog.Count);
+                    int maxScroll = Math.Max(0, _gameMsgLog.Count - rows2);
+                    _msgHistoryScroll = Math.Clamp(_msgHistoryScroll, 0, maxScroll);
+                    int first2 = _gameMsgLog.Count - rows2 - _msgHistoryScroll;
+                    var visRows = new List<string>(rows2);
+                    for (int i = 0; i < rows2; i++) visRows.Add(_gameMsgLog[first2 + i]);
+                    string head = $"Message History ({_gameMsgLog.Count}){(_gameMsgLocked ? "  [LOCKED]" : "")}";
+                    ds2Hist.DrawMessageHistory(_iconRenderer, _textRenderer,
+                        size.X, size.Y, head, visRows);
+                }
+            }
+            else if (_msgHistoryOpen && _gameMsgLog.Count > 0 && _barRenderer is not null)
             {
                 float hs2 = Hud.HudScale.Hud(size.Y);
                 int fs2 = Math.Max(1, (int)MathF.Round(hs2));

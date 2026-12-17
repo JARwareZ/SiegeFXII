@@ -79,6 +79,32 @@ internal sealed partial class Ds2OverlayHud
                 y + LineHeightOf(text, RolloverFont, ts), Vector4.One, ts);
     }
 
+    /// <summary>Chat-history scrollback on the DS2 trimlight plate with
+    /// ringbearer-gold text instead of the DS1 translucent band.</summary>
+    public void DrawMessageHistory(IconRenderer? icons, TextRenderer text,
+        int vw, int vh, string title, IReadOnlyList<string> rows)
+    {
+        if (icons is null || rows.Count == 0) return;
+        int ts = Math.Max(1, (int)MathF.Round(Ds2UiLayout.ForHud(vw, vh).Scale));
+        int lineH = LineHeightOf(text, BodyFont, ts);
+        int headerH = LineHeightOf(text, RolloverFont, ts);
+        int panelW = Math.Max(1, (int)MathF.Round(vw * 0.655f));
+        int panelH = headerH + rows.Count * lineH + 12 * ts;
+        int px = (vw - panelW) / 2;
+        int py = Math.Max(4, (int)MathF.Round(30f * ts));
+        if (HasRolloverPlate)
+            _r.DrawGrid(icons, vw, vh, RolloverPlate, px, py, panelW, panelH, Vector4.One, ts);
+        int padX = Math.Max(4, 8 * ts);
+        int y = py + 5 * ts;
+        DrawTextLine(text, vw, vh, RolloverFont, title, px + padX, y, Vector4.One, ts);
+        y += headerH;
+        foreach (var row in rows)
+        {
+            DrawTextLine(text, vw, vh, BodyFont, row, px + padX, y, Vector4.One, ts);
+            y += lineH;
+        }
+    }
+
     internal static List<string> WrapLines(TextRenderer text, string font,
         string raw, int maxWidth, int ts)
     {
