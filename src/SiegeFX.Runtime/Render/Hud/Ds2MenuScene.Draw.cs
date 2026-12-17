@@ -14,8 +14,11 @@ internal sealed partial class Ds2MenuScene
         bars.DrawRect(vw, vh, 0, 0, vw, vh, new Vector4(0.02f, 0.01f, 0.01f, 1f));
         if (Tex(BackdropTexture) is { } bg)
             icons.DrawIcon(vw, vh, bg, 0, 0, vw, vh, White);
+        var screen = ActiveScreen;
         foreach (var w in _doc.Widgets)
         {
+            if (screen is not (Ds2FrontendScreen.MainMenu or Ds2FrontendScreen.About
+                or Ds2FrontendScreen.Options)) break;
             if (!Ds2MenuController.IsVisible(w)) continue;
             if (w.Texture is not null && w.Kind is Ds2UiWidgetKind.Button or Ds2UiWidgetKind.Window
                     or Ds2UiWidgetKind.ObjectView or Ds2UiWidgetKind.Other)
@@ -39,8 +42,23 @@ internal sealed partial class Ds2MenuScene
                      && !string.IsNullOrEmpty(w.Text))
                 DrawWidgetText(w, text, layout, ts, vw, vh);
         }
-        var msg = _controller.Notice ?? _controller.ActiveHelpText;
-        if (!string.IsNullOrEmpty(msg)) DrawInfoBar(msg, text, layout, ts, vw, vh);
+        if (screen == Ds2FrontendScreen.MainMenu)
+        {
+            var msg = _controller.Notice ?? _controller.ActiveHelpText;
+            if (!string.IsNullOrEmpty(msg)) DrawInfoBar(msg, text, layout, ts, vw, vh);
+        }
+        else if (screen == Ds2FrontendScreen.About)
+        {
+            DrawFrontendDocument(icons, text, _frontend?.CurrentDocument, true, vw, vh);
+        }
+        else if (screen == Ds2FrontendScreen.Options)
+        {
+            DrawFrontendOptions(icons, text, vw, vh);
+        }
+        else
+        {
+            DrawFrontendSubscreen(icons, text, vw, vh);
+        }
         text.EndPass();
     }
 
@@ -74,9 +92,10 @@ internal sealed partial class Ds2MenuScene
         text.DrawString(fk, vw, vh, raw, (int)MathF.Round(tx), (int)MathF.Round(ty), White, ts);
     }
 
-    void DrawInfoBar(string message, TextRenderer text, Ds2UiLayout layout, int ts, int vw, int vh)
+    void DrawInfoBar(string message, TextRenderer text, Ds2UiLayout layout, int ts, int vw, int vh,
+        Ds2UiRect? rect = null)
     {
-        var bar = layout.Map(_infoBar);
+        var bar = layout.Map(rect ?? _infoBar);
         int maxW = Math.Max(1, (int)((bar.Width - 16f * layout.Scale) / ts));
         var lines = Wrap(message, InfoFont, maxW, text);
         int lineH = text.LineHeightOf(InfoFont) * ts;
