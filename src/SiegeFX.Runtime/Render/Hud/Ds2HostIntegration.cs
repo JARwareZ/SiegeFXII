@@ -7,10 +7,41 @@ public sealed partial class RenderHost
     private Hud.Ds2CharacterScreen? _ds2Character;
     private Hud.Ds2JournalScreen? _ds2Journal;
     private Hud.Ds2DialogueScreen? _ds2Dialogue;
+    private Hud.Ds2StoreScreen? _ds2Store;
     private string _ds2DialogueKey = "";
     private bool _ds2DialogueMuted;
     private Ds2SkillPage _ds2SkillPage = Ds2SkillPage.Melee;
     private bool _ds2CharacterModelView;
+
+    private void CloseVendorPanels()
+    {
+        _vendor.Close();
+        _ds2Store?.Close();
+    }
+
+    /// <summary>Sell every backpack item at the existing half-value
+    /// ResolveSellPrice rule, mirroring the single-item trade mutations.</summary>
+    private void ApplyVendorSellAll()
+    {
+        if (_progression is null) return;
+        var inv = ActiveInventory;
+        if (inv.Count == 0) return;
+        long total = 0;
+        int sold = 0;
+        for (int i = inv.Count - 1; i >= 0; i--)
+        {
+            long price = Hud.VendorPanel.ResolveSellPrice(inv[i].Reference);
+            inv.RemoveAt(i);
+            _inventoryPanel.NotifyItemRemoved(i);
+            _ds2Character?.Inventory.NotifyItemRemoved(i);
+            total += price;
+            sold++;
+        }
+        if (total > 0) _progression.CreditGold(total);
+        if (_player is not null)
+            RegisterAndPlayVoiceCue("s_e_gui_put_down_gold", _player.CurrentTransform.Translation);
+        Console.WriteLine($"trade: sold all {sold} item(s) for {total}g (gold now {_progression.Gold})");
+    }
 
     private Ds2DialogueState SyncDs2DialogueState()
     {
