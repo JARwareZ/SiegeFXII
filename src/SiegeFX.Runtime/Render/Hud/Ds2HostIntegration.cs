@@ -25,6 +25,96 @@ public sealed partial class RenderHost
         _ds2Character?.SetTab(Ds2CharacterTab.Inventory);
     }
 
+    private string? _ds2PartyHoverWidget;
+
+    private IEnumerable<(int PartyIndex, int Member)> Ds2OpenPartyMembers() =>
+        _openInventoryMembers.OrderBy(x => x).Select(x => (x, Math.Max(0, x - 1)));
+
+    private bool Ds2TryPartyHit(int vw, int vh, float px, float py,
+        out int partyIndex, out Ds2PartyInventoryHit hit)
+    {
+        hit = default;
+        partyIndex = 0;
+        if (_ds2Character is null || !_inventoryOpen) return false;
+        foreach (var (pidx, member) in Ds2OpenPartyMembers())
+        {
+            var items = GetMemberInventory(pidx);
+            var h = _ds2Character.Party.Hit(false, member, vw, vh, px, py,
+                items, TryGetItemGridSize);
+            if (h.Kind == Ds2PartyInventoryHitKind.None) continue;
+            partyIndex = pidx;
+            hit = h;
+            return true;
+        }
+        return false;
+    }
+
+    private void DrawDs2PartyInventoryTiles(int vw, int vh)
+    {
+        if (_ds2Character is null || _iconRenderer is null || !_inventoryOpen
+            || _ds2PanelRenderer is null) return;
+        foreach (var (pidx, member) in Ds2OpenPartyMembers())
+        {
+            var actor = _party.FirstOrDefault(m => m.PartyIndex == pidx);
+            if (actor is null) continue;
+            _ds2Character.Party.DrawMember(_ds2PanelRenderer, _iconRenderer, _textRenderer,
+                vw, vh, mini: false, member: member, memberName: ResolveMemberName(actor),
+                portrait: ResolveMemberPortrait(actor.Actor.Template),
+                items: GetMemberInventory(pidx), itemIcon: TryGetItemIcon,
+                gridSize: TryGetItemGridSize, hoverWidget: _ds2PartyHoverWidget);
+        }
+    }
+
+    private bool Ds2PartyMouseDown(int vw, int vh, float px, float py)
+    {
+        if (!Ds2TryPartyHit(vw, vh, px, py, out int pidx, out var hit)) return false;
+        int member = Math.Max(0, pidx - 1);
+        var items = GetMemberInventory(pidx);
+        switch (hit.Kind)
+        {
+            case Ds2PartyInventoryHitKind.Close:
+                _openInventoryMembers.Remove(pidx);
+                _audio?.Play(SfxGuiInventory);
+                return true;
+            case Ds2PartyInventoryHitKind.Sort:
+                _ds2Character!.Party.MemberGrid(false, member).Arrange(items, TryGetItemGridSize);
+                _audio?.Play(SfxGuiPrompt);
+                return true;
+            case Ds2PartyInventoryHitKind.Portrait:
+                _paperdollTargetIndex = pidx;
+                _ds2Character!.SetTab(Ds2CharacterTab.Inventory);
+                _audio?.Play(SfxGuiInventory);
+                return true;
+            case Ds2PartyInventoryHitKind.Grid:
+                _ds2Character!.Party.MemberGrid(false, member)
+                    .OnMouseDown(vw, vh, px, py, items, TryGetItemGridSize);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private bool Ds2PartyMouseUp(int vw, int vh, float px, float py)
+    {
+        if (_ds2Character is null || !_inventoryOpen) return false;
+        foreach (var (pidx, member) in Ds2OpenPartyMembers())
+        {
+            var grid = _ds2Character.Party.MemberGrid(false, member);
+            if (!grid.IsDragging) continue;
+            grid.OnMouseUp(vw, vh, px, py, GetMemberInventory(pidx), TryGetItemGridSize);
+            return true;
+        }
+        return false;
+    }
+
+    private void Ds2PartyMouseMove(int vw, int vh, float px, float py)
+    {
+        if (Ds2TryPartyHit(vw, vh, px, py, out _, out var hit))
+            _ds2PartyHoverWidget = hit.Kind == Ds2PartyInventoryHitKind.Grid ? null : hit.Widget;
+        else
+            _ds2PartyHoverWidget = null;
+    }
+
     private void CloseVendorPanels()
     {
         _vendor.Close();

@@ -13036,6 +13036,7 @@ void main()
                 {
                     var cfb = _window.FramebufferSize;
                     var cmp = MousePx(m);
+                    if (Ds2PartyMouseDown(cfb.X, cfb.Y, cmp.X, cmp.Y)) return;
                     var inv = ActiveInventory;
                     var hit = _ds2Character.OnMouseDown(cfb.X, cfb.Y, cmp.X, cmp.Y,
                         BuildDs2CharacterState(), inv, TryGetItemGridSize);
@@ -13960,6 +13961,7 @@ void main()
                 {
                     var cfb = _window.FramebufferSize;
                     var cmp = MousePx(m);
+                    if (Ds2PartyMouseUp(cfb.X, cfb.Y, cmp.X, cmp.Y)) return;
                     var inv = ActiveInventory;
                     var state = BuildDs2CharacterState();
                     bool dragging = _ds2Character.Inventory.IsDragging;
@@ -14752,6 +14754,7 @@ void main()
                 {
                     var cfb = _window.FramebufferSize;
                     var cpos = ToFramebufferPx(pos);
+                    Ds2PartyMouseMove(cfb.X, cfb.Y, cpos.X, cpos.Y);
                     var inv = ActiveInventory;
                     _ds2Character.Inventory.OnMouseMove((int)cpos.X, (int)cpos.Y);
                     _ds2Character.OnMouseMove(cfb.X, cfb.Y, cpos.X, cpos.Y,
@@ -15413,6 +15416,7 @@ void main()
         if (EnsureDs2PanelRenderer() is null) return;
         _ds2Character.Draw(_ds2PanelRenderer!, _iconRenderer, _textRenderer, vw, vh,
             BuildDs2CharacterContext());
+        DrawDs2PartyInventoryTiles(vw, vh);
     }
 
     private Hud.Ds2PanelRenderer? EnsureDs2PanelRenderer()
