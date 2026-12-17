@@ -10170,6 +10170,9 @@ public sealed partial class RenderHost : IDisposable
     // .Variant; restored from save into these fields by ApplySave.
     private string _heroName = "";
     private HeroVariantPicker? _heroVariant;
+    // DS2 frontend launch: hero template chosen on Create Party (or the
+    // non-intrusive SIEGEFX_HERO_TEMPLATE override for directed smokes).
+    private string? _ds2HeroTemplate;
     // Phase 20a — dialogue overlay. Per-region conversation pool loaded with the
     // actor list; RMB on a talkable NPC opens the panel against that NPC's first
     // conversation key. Phase 20b wired dialogue.ConsumePendingQuestActivation()
@@ -11626,6 +11629,11 @@ void main()
             // keycodes that don't disambiguate "a" from "A".
             kb.KeyChar += (_, c) =>
             {
+                if (_ds2MenuActive)
+                {
+                    _ds2Menu?.OnChar(c);
+                    return;
+                }
                 if (_mpChatOpen)
                 {
                     // SC-MP-PLAYERS — in-game chat entry owns typed chars.
@@ -11668,7 +11676,7 @@ void main()
             {
                 if (_ds2MenuActive)
                 {
-                    _ds2Menu?.Controller.OnKey(key);
+                    _ds2Menu?.OnKey(key);
                     return;
                 }
                 // Backspace is not a printable char, so KeyChar gets the
@@ -12643,11 +12651,12 @@ void main()
             {
                 if (_ds2MenuActive)
                 {
-                    if (btn == MouseButton.Left && _ds2Menu is not null)
+                    if (_ds2Menu is not null)
                     {
                         var fb = _window.FramebufferSize;
                         var mp = MousePx(m);
-                        _ds2Menu.Controller.OnMouseDown(mp.X, mp.Y, fb.X, fb.Y);
+                        if (btn == MouseButton.Left) _ds2Menu.OnMouseDown(mp.X, mp.Y, fb.X, fb.Y);
+                        else if (btn == MouseButton.Right) _ds2Menu.OnRightClick(mp.X, mp.Y, fb.X, fb.Y);
                     }
                     return;
                 }
@@ -13932,7 +13941,7 @@ void main()
                     {
                         var fb = _window.FramebufferSize;
                         var mp = MousePx(m);
-                        _ds2Menu.Controller.OnMouseUp(mp.X, mp.Y, fb.X, fb.Y);
+                        _ds2Menu.OnMouseUp(mp.X, mp.Y, fb.X, fb.Y);
                     }
                     return;
                 }
@@ -14603,7 +14612,7 @@ void main()
                     if (_ds2Menu is not null)
                     {
                         var fb = _window.FramebufferSize;
-                        _ds2Menu.Controller.UpdateMouse(pos.X, pos.Y, fb.X, fb.Y);
+                        _ds2Menu.OnMouseMove(pos.X, pos.Y, fb.X, fb.Y);
                     }
                     return;
                 }
@@ -14902,7 +14911,7 @@ void main()
             // so wheel events feel right inside the inventory/spellbook/vendor.
             mouse.Scroll += (_, wheel) =>
             {
-                if (_ds2MenuActive) return;
+                if (_ds2MenuActive) { _ds2Menu?.OnScroll(wheel.Y); return; }
                 // SC-DEVMODE — wheel scrolls the teleport list while the
                 // cursor is over the dev console.
                 if (_devConsoleOpen && DevConsoleContains(
@@ -15600,12 +15609,27 @@ void main()
             resolver.Add(new TankReader(_ds2MenuLogicTank), "Logic.ds2res");
             if (!resolver.TryLoadByBasename("main_menu.gas", out var gasBytes))
                 throw new FileNotFoundException("[ds2] menu: main_menu.gas not found in Logic.ds2res");
-            _ds2Menu = new Hud.Ds2MenuScene(_gl, resolver, gasBytes);
+            var logicReader = new TankReader(_ds2MenuLogicTank);
+            byte[]? LoadUiGas(string path)
+            {
+                try { return logicReader.TryGetFile(path, out _) ? logicReader.ExtractToMemory(path) : null; }
+                catch { return null; }
+            }
+            _ds2Menu = new Hud.Ds2MenuScene(_gl, resolver, gasBytes, _optionsMenu,
+                LoadUiGas, OpenOptionsMenu, ApplyStagedAudio);
             if (_textRenderer is not null) _ds2Menu.PrepareText(_textRenderer);
             _ds2MenuActive = true;
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SIEGEFX_DS2_SCREEN")))
+            {
+                var debugScreen = Environment.GetEnvironmentVariable("SIEGEFX_DS2_SCREEN")!.Trim();
+                if (_ds2Menu.OpenDebugScreen(debugScreen))
+                    Console.WriteLine($"[ds2-frontend] SIEGEFX_DS2_SCREEN={debugScreen} opened at boot (debug)");
+                else
+                    Console.WriteLine($"[ds2-frontend] SIEGEFX_DS2_SCREEN='{debugScreen}' unknown; ignored");
+            }
             Console.WriteLine($"[ds2] menu: parsed main_menu.gas: {_ds2Menu.WidgetCount} widgets, {_ds2Menu.Controller.ActionableCount} actionable buttons");
             Console.WriteLine($"[ds2] menu: scene active — {_ds2Menu.TextureCount} DS2 textures, {_ds2Menu.FontCount} DS2 fonts; background=b_gui_fe_mn_back02, panel=b_gui_fe_mn_main-bk, logo=b_gui_fe_mn_logo");
-            Console.WriteLine($"[ds2] menu: Single Player launches entry region {_regionPath}; SIEGEFX_DS2_SKIP_MENU=1 bypasses the menu");
+            Console.WriteLine($"[ds2] menu: Single Player opens the real frontend screens; SIEGEFX_DS2_SKIP_MENU=1 bypasses the menu");
         }
         catch (Exception ex)
         {
@@ -15623,12 +15647,24 @@ void main()
         {
             var mp = MousePx(_input.Mice[0]);
             _currentMousePos = mp;
-            _ds2Menu.Controller.UpdateMouse(mp.X, mp.Y, sz.X, sz.Y);
+            _ds2Menu.OnMouseMove(mp.X, mp.Y, sz.X, sz.Y);
         }
-        _ds2Menu.Controller.Tick(dt);
-        switch (_ds2Menu.Controller.ConsumeAction())
+        _ds2Menu.Tick(dt);
+        FlushOptionsMenu();
+        switch (_ds2Menu.ConsumeAction())
         {
             case Hud.Ds2MenuAction.SinglePlayer:
+                DisposeDs2MenuResources();
+                LaunchDs2EntryRegion();
+                break;
+            case Hud.Ds2MenuAction.LaunchRegion:
+                _difficulty = _ds2Menu.SelectedDifficulty;
+                _optionsMenu.Live.Difficulty = _difficulty.ToString();
+                _ds2HeroTemplate = _ds2Menu.SelectedHeroTemplate;
+                if (!string.IsNullOrWhiteSpace(_ds2Menu.SelectedHeroName))
+                    _heroName = _ds2Menu.SelectedHeroName;
+                Console.WriteLine($"[ds2-frontend] launch: difficulty={_difficulty} " +
+                    $"hero={_ds2HeroTemplate} name='{_heroName}'");
                 DisposeDs2MenuResources();
                 LaunchDs2EntryRegion();
                 break;
@@ -31733,8 +31769,10 @@ void main()
         // templates; use one when the DS1 template is absent from the store.
         if (_templateStore is not null && !_templateStore.TryGet(playerTemplate, out _))
         {
-            var ds2Template = pick.Gender == HeroGender.Girl
-                ? "hero_human_female" : "hero_human_male";
+            var ds2Template = _ds2HeroTemplate
+                ?? Environment.GetEnvironmentVariable("SIEGEFX_HERO_TEMPLATE");
+            if (string.IsNullOrWhiteSpace(ds2Template))
+                ds2Template = pick.Gender == HeroGender.Girl ? "hero_human_female" : "hero_human_male";
             if (_templateStore.TryGet(ds2Template, out _))
                 playerTemplate = ds2Template;
         }

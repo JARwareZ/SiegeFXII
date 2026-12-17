@@ -54,11 +54,8 @@ internal sealed partial class Ds2MenuScene
     void OpenOptionsScreen()
     {
         if (_openOptions is not null) _openOptions();
-        else
-        {
-            _optionsPanel?.Open();
-            _ds2Options?.Reset();
-        }
+        else _optionsPanel?.Open();
+        _ds2Options?.Reset();
         _frontend?.OpenOptions();
     }
 
