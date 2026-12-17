@@ -11713,6 +11713,23 @@ void main()
                     if (ds2JournalResult.Action == Ds2JournalAction.Close) CloseDs2Journal();
                     return;
                 }
+                if (_vendor.IsOpen && UsesDs2Hud && _ds2Store is { IsOpen: true }
+                    && EnsureDs2PanelRenderer() is not null
+                    && key is Key.Escape or Key.Left or Key.Right or Key.PageUp or Key.PageDown)
+                {
+                    var sk = key switch
+                    {
+                        Key.Escape => Ds2StoreKey.Escape,
+                        Key.Left => Ds2StoreKey.Left,
+                        Key.Right => Ds2StoreKey.Right,
+                        Key.PageUp => Ds2StoreKey.PageUp,
+                        _ => Ds2StoreKey.PageDown,
+                    };
+                    var fb = _window.FramebufferSize;
+                    var storeKey = _ds2Store.OnKey(sk, fb.X, fb.Y);
+                    if (storeKey.Action == Hud.Ds2StoreAction.Close) CloseVendorPanels();
+                    return;
+                }
                 // Save Game window owns the keyboard while open: Backspace edits
                 // the name box, Enter confirms the save (== clicking Save),
                 // Escape backs out. Every other world hotkey is suppressed so
@@ -12009,7 +12026,7 @@ void main()
                     }
                     // Phase 20a/d: dialogue + vendor swallow Esc first so closing
                     // a chat or trade doesn't double up into the pause menu.
-                    else if (_vendor.IsOpen) _vendor.Close();
+                    else if (_vendor.IsOpen) CloseVendorPanels();
                     else if (_dialogue.IsOpen) { _dialogue.Close(); _ds2DialogueKey = ""; }
                     // Phase 24-MAINMENU step 5+6-FOLD — pause menu is a
                     // gameplay-stack overlay with Save / Load / Resume; in
@@ -12852,19 +12869,40 @@ void main()
                 {
                     if (btn == MouseButton.Left)
                     {
-                        bool inFrame = _vendor.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y,
-                                            ActiveInventory.Count, _window.FramebufferSize.X, _window.FramebufferSize.Y);
-                        // Phase 25c — DS1 opens your inventory beside the
-                        // store; clicking one of your items while trading
-                        // sells it at the panel's sell price.
-                        if (!inFrame && _inventoryOpen
-                            && _inventoryPanel.IsPointInPanel((int)MousePx(m).X, (int)MousePx(m).Y,
-                                                              _window.FramebufferSize.X, _window.FramebufferSize.Y))
+                        if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2StD
+                            && _ds2Store is not null)
                         {
-                            int sellIdx = _inventoryPanel.TryHitTestItem((int)MousePx(m).X, (int)MousePx(m).Y,
-                                _window.FramebufferSize.X, _window.FramebufferSize.Y, ActiveInventory, TryGetItemGridSize);
-                            if (sellIdx >= 0)
-                                ApplyVendorAction(new Hud.VendorAction(Hud.VendorActionKind.Sell, sellIdx));
+                            var fb = _window.FramebufferSize;
+                            var mp = MousePx(m);
+                            _ds2Store.SellAllEnabled = ActiveInventory.Count > 0;
+                            bool inFrame = _ds2Store.OnMouseDown(ds2StD, fb.X, fb.Y, mp.X, mp.Y);
+                            if (!inFrame && Ds2CharacterOpen && _inventoryOpen
+                                && _ds2Character is not null)
+                            {
+                                var inv = ActiveInventory;
+                                int sellIdx = _ds2Character.Inventory.TryHitTestItem(
+                                    fb.X, fb.Y, mp.X, mp.Y, inv, TryGetItemGridSize);
+                                if (sellIdx >= 0)
+                                    ApplyVendorAction(new Hud.VendorAction(
+                                        Hud.VendorActionKind.Sell, sellIdx));
+                            }
+                        }
+                        else
+                        {
+                            bool inFrame = _vendor.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y,
+                                                ActiveInventory.Count, _window.FramebufferSize.X, _window.FramebufferSize.Y);
+                            // Phase 25c — DS1 opens your inventory beside the
+                            // store; clicking one of your items while trading
+                            // sells it at the panel's sell price.
+                            if (!inFrame && _inventoryOpen
+                                && _inventoryPanel.IsPointInPanel((int)MousePx(m).X, (int)MousePx(m).Y,
+                                                                  _window.FramebufferSize.X, _window.FramebufferSize.Y))
+                            {
+                                int sellIdx = _inventoryPanel.TryHitTestItem((int)MousePx(m).X, (int)MousePx(m).Y,
+                                    _window.FramebufferSize.X, _window.FramebufferSize.Y, ActiveInventory, TryGetItemGridSize);
+                                if (sellIdx >= 0)
+                                    ApplyVendorAction(new Hud.VendorAction(Hud.VendorActionKind.Sell, sellIdx));
+                            }
                         }
                     }
                     return;
@@ -14274,9 +14312,31 @@ void main()
                 {
                     if (btn == MouseButton.Left)
                     {
-                        var act = _vendor.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y,
-                                                    ActiveInventory.Count, _window.FramebufferSize.X, _window.FramebufferSize.Y);
-                        if (!act.IsNone) ApplyVendorAction(act);
+                        if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2StU
+                            && _ds2Store is not null)
+                        {
+                            var fb = _window.FramebufferSize;
+                            var mp = MousePx(m);
+                            var storeRes = _ds2Store.OnMouseUp(ds2StU, fb.X, fb.Y, mp.X, mp.Y);
+                            switch (storeRes.Action)
+                            {
+                                case Hud.Ds2StoreAction.Buy:
+                                    ApplyVendorAction(storeRes.ToVendorAction());
+                                    break;
+                                case Hud.Ds2StoreAction.SellAll:
+                                    ApplyVendorSellAll();
+                                    break;
+                                case Hud.Ds2StoreAction.Close:
+                                    CloseVendorPanels();
+                                    break;
+                            }
+                        }
+                        else
+                        {
+                            var act = _vendor.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y,
+                                                        ActiveInventory.Count, _window.FramebufferSize.X, _window.FramebufferSize.Y);
+                            if (!act.IsNone) ApplyVendorAction(act);
+                        }
                     }
                     return;
                 }
@@ -14622,8 +14682,19 @@ void main()
                         _dialogue.OnMouseMove((int)pos.X, (int)pos.Y);
                 }
                 if (_vendor.IsOpen)
-                    _vendor.OnMouseMove((int)pos.X, (int)pos.Y,
-                                        ActiveInventory.Count, _window.FramebufferSize.X, _window.FramebufferSize.Y);
+                {
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2StM
+                        && _ds2Store is not null)
+                    {
+                        var fb = _window.FramebufferSize;
+                        var mp = ToFramebufferPx(pos);
+                        _ds2Store.SellAllEnabled = ActiveInventory.Count > 0;
+                        _ds2Store.OnMouseMove(ds2StM, fb.X, fb.Y, mp.X, mp.Y);
+                    }
+                    else
+                        _vendor.OnMouseMove((int)pos.X, (int)pos.Y,
+                                            ActiveInventory.Count, _window.FramebufferSize.X, _window.FramebufferSize.Y);
+                }
                 if (UsesDs2Hud && Ds2CharacterOpen && _player is not null
                     && _ds2Character is not null && EnsureDs2PanelRenderer() is not null)
                 {
@@ -15311,6 +15382,7 @@ void main()
                 IsSecondaryQuest = Hud.QuestLogPanel.IsSecondaryQuest,
             };
             _ds2Dialogue = new Hud.Ds2DialogueScreen(_ds2PanelRenderer);
+            _ds2Store = new Hud.Ds2StoreScreen(_ds2PanelRenderer);
             PrepareDs2PanelFonts();
             Console.WriteLine($"[ds2-ui] renderer ready: {_ds2PanelRenderer.TextureCount} cached DS2 textures, " +
                               $"{_ds2PanelRenderer.FontCount} DS2 fonts");
@@ -15363,6 +15435,7 @@ void main()
         if (_ds2Character is not null) docs.AddRange(_ds2Character.Documents);
         if (_ds2Journal is not null) docs.AddRange(_ds2Journal.Documents);
         if (_ds2Dialogue is not null) docs.AddRange(_ds2Dialogue.Documents);
+        if (_ds2Store is not null) docs.AddRange(_ds2Store.Documents);
         _ds2PanelRenderer.PrepareText(_textRenderer, docs);
     }
 
@@ -33481,6 +33554,11 @@ void main()
             _inventoryAutoOpenedForTrade = true;
         }
         _vendor.Open(def);
+        if (UsesDs2Hud && EnsureDs2PanelRenderer() is not null && _ds2Store is not null)
+        {
+            _ds2Store.Open(def);
+            _ds2Store.SellAllEnabled = ActiveInventory.Count > 0;
+        }
     }
 
     /// <summary>Phase 25-fold D — when trade ends (Esc or the panel's own
@@ -33761,6 +33839,7 @@ void main()
             // item always lands unequipped, so the loot slot stays empty.
             ActiveInventory.Add(new SiegeFX.Core.Actors.LootEntry("", row.ItemReference));
             _inventoryPanel.NotifyItemAdded();
+            _ds2Character?.Inventory.NotifyItemAdded();
             // SC-AUDIO-ITEMS — the bought item settles into the pack with
             // its own put_down cue (DS1 vendor feel: potion clink, sword clank).
             if (_player is not null)
@@ -33774,6 +33853,7 @@ void main()
             var entry = sellInv[act.Index];
             long price = SiegeFX.Runtime.Render.Hud.VendorPanel.ResolveSellPrice(entry.Reference);
             _inventoryPanel.NotifyItemRemoved(act.Index);
+            _ds2Character?.Inventory.NotifyItemRemoved(act.Index);
             sellInv.RemoveAt(act.Index);
             _progression.CreditGold(price);
             // SC-AUDIO-ITEMS — DS1 [global_voice] sell = the gold jingle.
@@ -45050,11 +45130,19 @@ void main()
             // Phase 20d: vendor trade overlay. Same z-tier as the dialogue —
             // they're mutually exclusive in practice (vendor only opens once
             // dialogue closes) but the explicit draw keeps both branches local.
-            if (_vendor.IsOpen && _barRenderer is not null)
+            if (_vendor.IsOpen && (_barRenderer is not null || UsesDs2Hud))
             {
-                _vendor.Draw(_barRenderer, _textRenderer!, _iconRenderer,
-                             TryGetGuiTexture, TryGetItemIcon,
-                             size.X, size.Y, _progression?.Gold ?? 0);
+                if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2StR
+                    && _ds2Store is not null)
+                {
+                    _ds2Store.SellAllEnabled = ActiveInventory.Count > 0;
+                    _ds2Store.Draw(ds2StR, _iconRenderer, _textRenderer,
+                        TryGetItemIcon, size.X, size.Y, _progression?.Gold ?? 0);
+                }
+                else
+                    _vendor.Draw(_barRenderer!, _textRenderer!, _iconRenderer,
+                                 TryGetGuiTexture, TryGetItemIcon,
+                                 size.X, size.Y, _progression?.Gold ?? 0);
             }
             // Phase 15d: pause menu (Esc). Drawn after the inventory so its
             // backdrop dims the inventory grid too — pause is the topmost UI.
@@ -47480,6 +47568,7 @@ void main()
         _lastTalkedActor = null;
         if (_dialogue.IsOpen) _dialogue.Close();
         if (_vendor.IsOpen) _vendor.Close();
+        _ds2Store?.Close();
         _deathrains.Clear();
         _multiSummons.Clear();
         foreach (var rsFlight in _rangedShots)
