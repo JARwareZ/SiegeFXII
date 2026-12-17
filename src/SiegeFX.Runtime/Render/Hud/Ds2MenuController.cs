@@ -2,7 +2,12 @@ using Silk.NET.Input;
 using SiegeFX.Core.Assets;
 namespace SiegeFX.Runtime.Render.Hud;
 /// <summary>Actions the host drains from the DS2 main menu each frame.</summary>
-internal enum Ds2MenuAction { None, SinglePlayer, Exit }
+/// <summary>Main-menu actions drained by the DS2 menu scene: sub-screens
+/// open real GAS views; Exit/LaunchRegion are host-level outcomes.</summary>
+internal enum Ds2MenuAction
+{
+    None, SinglePlayer, Exit, About, Options, Multiplayer, LaunchRegion
+}
 /// <summary>
 /// Input/state controller for the DS2 main menu: hit-testing against the
 /// parsed GAS widget rects, hover/press state, keyboard navigation and the
@@ -120,11 +125,11 @@ internal sealed class Ds2MenuController
         else if (action.Equals("SelectExit$", StringComparison.OrdinalIgnoreCase))
             PendingAction = Ds2MenuAction.Exit;
         else if (action.Equals("SelectMultiplayer$", StringComparison.OrdinalIgnoreCase))
-            ShowNotice("Multiplayer is not available in this build.");
+            PendingAction = Ds2MenuAction.Multiplayer;
         else if (action.Equals("SelectOptions$", StringComparison.OrdinalIgnoreCase))
-            ShowNotice("Options is not available in this build.");
+            PendingAction = Ds2MenuAction.Options;
         else if (action.Equals("SelectAbout$", StringComparison.OrdinalIgnoreCase))
-            ShowNotice("About is not available in this build.");
+            PendingAction = Ds2MenuAction.About;
         else if (action.Equals("SelectContinue$", StringComparison.OrdinalIgnoreCase))
             ShowNotice("Continue is not available in this build.");
         else
