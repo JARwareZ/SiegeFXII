@@ -35057,25 +35057,8 @@ void main()
         if (UsesDs2Hud)
         {
             if (_player is null || _iconRenderer is null || _nisPhase != NisPhase.Off) return;
-            var ds2Combat = _player.Actor.Combat;
-            var ds2Stats = _player.Actor.Stats;
-            float ds2Hp = ds2Stats.MaxLife > 0f ? ds2Combat.CurrentLife / ds2Stats.MaxLife : 0f;
-            float ds2Mp = ds2Stats.MaxMana > 0f ? ds2Combat.CurrentMana / ds2Stats.MaxMana : 0f;
-            float ds2Xp = 0f;
-            if (_progression is not null)
-            {
-                long span = _progression.XpForNextLevel - _progression.XpForCurrentLevel;
-                if (span > 0) ds2Xp = (float)_progression.XpIntoCurrentLevel / span;
-            }
-            GlTexture? ds2Portrait = _playerPortraitLive;
-            if (ds2Portrait is null && !string.IsNullOrEmpty(_playerPortraitIconName))
-                ds2Portrait = _awpPortraitTex ??= TryGetGuiTexture(_playerPortraitIconName);
-            GlTexture? s1 = ResolveAwpSlotByWeaponClass("weapon_melee");
-            GlTexture? s2 = ResolveAwpSlotByWeaponClass("weapon_ranged");
-            GlTexture? s3 = ResolveAwpSlotIcon(AwpSpellIcon(_playerSpellbook?.Primary));
-            GlTexture? s4 = ResolveAwpSlotIcon(AwpSpellIcon(_playerSpellbook?.Secondary));
-            EnsureDs2Hud()?.DrawCharacterAwp(_iconRenderer, viewportW, viewportH,
-                ds2Portrait, ds2Hp, ds2Mp, ds2Xp, _activeAbilityIdx, s1, s2, s3, s4);
+            EnsureDs2Hud()?.DrawPartyAwp(_iconRenderer, viewportW, viewportH,
+                BuildDs2PartyMembers());
             return;
         }
         if (_player is null || _iconRenderer is null || _barRenderer is null || _textRenderer is null) return;
@@ -35292,6 +35275,74 @@ void main()
                                  viewportW, viewportH, MpBuildRosterRows());
         DrawMpChat(viewportW, viewportH);
         DrawMpTimer(viewportW, viewportH);
+    }
+
+    /// <summary>Collects the live party state for the DS2 character_awp
+    /// column: leader + recruited followers ordered by PartyIndex (up to 6),
+    /// resolving each member's portrait, vitals, XP and quick-slot icons.</summary>
+    private List<Hud.Ds2PartyMember> BuildDs2PartyMembers()
+    {
+        var members = new List<Hud.Ds2PartyMember>();
+        if (_player is null) return members;
+        void Add(ActorRenderState actor, bool isPlayer)
+        {
+            var c = actor.Actor.Combat;
+            var st = actor.Actor.Stats;
+            float hp = st.MaxLife > 0f ? c.CurrentLife / st.MaxLife : 0f;
+            float mp = st.MaxMana > 0f ? c.CurrentMana / st.MaxMana : 0f;
+            float xp = 0f;
+            if (isPlayer && _progression is not null)
+            {
+                long span = _progression.XpForNextLevel - _progression.XpForCurrentLevel;
+                if (span > 0) xp = (float)_progression.XpIntoCurrentLevel / span;
+            }
+            GlTexture? portrait = isPlayer
+                ? (_playerPortraitLive ?? (string.IsNullOrEmpty(_playerPortraitIconName)
+                    ? null : _awpPortraitTex ??= TryGetGuiTexture(_playerPortraitIconName)))
+                : ResolveMemberPortrait(actor.Actor.Template);
+            GlTexture? s1, s2, s3, s4;
+            int active;
+            if (isPlayer)
+            {
+                s1 = ResolveAwpSlotByWeaponClass("weapon_melee");
+                s2 = ResolveAwpSlotByWeaponClass("weapon_ranged");
+                s3 = ResolveAwpSlotIcon(AwpSpellIcon(_playerSpellbook?.Primary));
+                s4 = ResolveAwpSlotIcon(AwpSpellIcon(_playerSpellbook?.Secondary));
+                active = _activeAbilityIdx;
+            }
+            else
+            {
+                var eq = GetEquipmentDict(actor.PartyIndex);
+                s1 = ResolveWeaponSlotIcon(eq, "weapon_melee");
+                s2 = ResolveWeaponSlotIcon(eq, "weapon_ranged");
+                active = _memberActiveSlot.TryGetValue(actor.PartyIndex, out var ov)
+                    ? ov : (s1 is not null ? 0 : (s2 is not null ? 1 : -1));
+                s3 = null;
+                if (!string.IsNullOrWhiteSpace(actor.Actor.Stats.PrimarySpell)
+                    && _spellCatalog is not null
+                    && _spellCatalog.TryGet(actor.Actor.Stats.PrimarySpell!, out var mSp)
+                    && mSp is not null && !string.IsNullOrWhiteSpace(mSp.ActiveIcon))
+                    s3 = ResolveAwpSlotIcon(mSp.ActiveIcon);
+                s4 = null;
+                var book = _memberSpellbooks.TryGetValue(actor.PartyIndex, out var mbk)
+                    ? mbk : BookFor(actor.PartyIndex);
+                if (book?.Secondary is { } sec && !string.IsNullOrWhiteSpace(sec.ActiveIcon))
+                    s4 = ResolveAwpSlotIcon(sec.ActiveIcon);
+            }
+            bool dead = actor.IsDead || (c.IsDead && !c.Downed);
+            bool downed = c.Downed;
+            members.Add(new Hud.Ds2PartyMember(portrait, hp, mp, xp, active,
+                s1, s2, s3, s4, dead, downed,
+                _selectedPartyIdx.Contains(actor.PartyIndex),
+                hp <= 1f / 3f && !dead));
+        }
+        Add(_player, true);
+        foreach (var m in _party
+                     .Where(p => p.PartyIndex > 0 && !ReferenceEquals(p, _player))
+                     .OrderBy(p => p.PartyIndex)
+                     .Take(Hud.Ds2PartyLayout.MaxPartyRows - 1))
+            Add(m, false);
+        return members;
     }
 
     /// <summary>multiplayer_timer.gas: "Time Remaining:" and the clock in a
