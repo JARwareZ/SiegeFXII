@@ -118,7 +118,7 @@ internal sealed partial class Ds2DialogueScreen
 
     public void OnWheel(int direction)
     {
-        _textScroll = Math.Max(0, _textScroll - direction);
+        _textScroll = Math.Max(0, _textScroll + direction);
         TextScroll = _textScroll;
     }
 }
