@@ -47653,7 +47653,7 @@ void main()
         // _lastTalkedActor nulls FIRST so the close edge can't fire an
         // alignment switch from a loading screen.
         _lastTalkedActor = null;
-        if (_dialogue.IsOpen) _dialogue.Close();
+        if (_dialogue.IsOpen) { _dialogue.Close(); _ds2DialogueKey = ""; }
         if (_vendor.IsOpen) _vendor.Close();
         _ds2Store?.Close();
         _deathrains.Clear();
