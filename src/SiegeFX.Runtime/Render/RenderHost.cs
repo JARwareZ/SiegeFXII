@@ -6204,6 +6204,11 @@ public sealed partial class RenderHost : IDisposable
     private void DrawMegaMapChrome(int vw, int vh)
     {
         if (_iconRenderer is null) return;
+        if (UsesDs2Hud)
+        {
+            EnsureDs2OverlayHud()?.DrawRadarOverlay(_iconRenderer, vw, vh);
+            return;
+        }
         var tl = TryGetGuiTexture("b_gui_ig_mnu_mmap_tl");
         var tr = TryGetGuiTexture("b_gui_ig_mnu_mmap_tr");
         var ll = TryGetGuiTexture("b_gui_ig_mnu_mmap_ll");
@@ -19159,6 +19164,13 @@ void main()
             int room = 72 - counter.Length;
             if (objective.Length > room) objective = objective[..(room - 3)] + "...";
             line2 = objective + counter;
+        }
+
+        if (UsesDs2Hud)
+        {
+            EnsureDs2OverlayHud()?.DrawQuestTracker(_textRenderer, viewportW, viewportH,
+                title, line2);
+            return;
         }
 
         int x = 12;
@@ -34987,6 +34999,23 @@ void main()
     /// Alt ground-item labels.</summary>
     private void DrawMemberLabels(int viewportW, int viewportH)
     {
+        if (UsesDs2Hud)
+        {
+            if (!_charLabelsVisible || _textRenderer is null || _party.Count == 0) return;
+            var ds2Label = EnsureDs2OverlayHud();
+            if (ds2Label is null) return;
+            foreach (var m in _party)
+            {
+                if (m.IsDead) continue;
+                var head = m.CurrentTransform.Translation + new Vector3(0f, 2.2f, 0f);
+                if (!ProjectToScreen(head, viewportW, viewportH, out int sx, out int sy)) continue;
+                var name = ReferenceEquals(m, _player) && !string.IsNullOrEmpty(_heroName)
+                    ? _heroName : ScreenNameOf(m.Actor.Template);
+                ds2Label.DrawMemberLabel(_iconRenderer, _textRenderer,
+                    viewportW, viewportH, sx, sy, name, 1f);
+            }
+            return;
+        }
         if (!_charLabelsVisible || _barRenderer is null || _textRenderer is null || _party.Count == 0) return;
         var ink = new Vector4(0.92f, 0.88f, 0.76f, 1f);
         foreach (var m in _party)
@@ -35012,6 +35041,24 @@ void main()
     /// "Character Labels" binding hides them.</summary>
     private void DrawMpPlayerLabels(int vw, int vh)
     {
+        if (UsesDs2Hud)
+        {
+            if (!_charLabelsVisible || !InMultiplayerGame || _mpNetSession is not { } ds2s
+                || _textRenderer is null || _nisPhase != NisPhase.Off) return;
+            var ds2Label = EnsureDs2OverlayHud();
+            if (ds2Label is null) return;
+            foreach (var a in _actors)
+            {
+                if (!a.IsRemotePlayer || a.IsDead) continue;
+                var head = a.CurrentTransform.Translation + new Vector3(0f, 2.2f, 0f);
+                if (!ProjectToScreen(head, vw, vh, out int sx, out int sy)) continue;
+                string name = _mpPlayerNames.TryGetValue(a.NetPlayerId, out var n) && n.Length > 0
+                    ? n : $"Player {a.NetPlayerId}";
+                ds2Label.DrawMemberLabel(_iconRenderer, _textRenderer, vw, vh, sx, sy, name,
+                    a.IsGhost ? 0.55f : 1f);
+            }
+            return;
+        }
         if (!_charLabelsVisible || !InMultiplayerGame || _mpNetSession is not { } s
             || _barRenderer is null || _textRenderer is null || _nisPhase != NisPhase.Off) return;
         var teams = new Dictionary<int, int>();
