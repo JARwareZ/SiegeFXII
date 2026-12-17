@@ -12,6 +12,7 @@ internal sealed partial class Ds2PanelRenderer
         if (text is null) return;
         string? raw = state.Text?.Invoke(w) ?? w.Text;
         if (string.IsNullOrEmpty(raw)) return;
+        raw = raw.Replace("\\n", "\n");
         var box = xf.Map(w.ParentButtonRect ?? w.Rect);
         string font = w.FontType ?? DefaultFont;
         int ts = Math.Max(1, (int)MathF.Round(xf.Scale));

@@ -29,9 +29,9 @@ internal sealed class Ds2WorldTipPanel
 
     public Ds2WorldTipPanel(Ds2PanelRenderer renderer)
     {
-        _tip = renderer.Load("world_tip.gas") ?? new Ds2PanelDocument();
-        _handbook = renderer.Load("handbook.gas");
-        _handbookPage = renderer.Load("page_handbook_1.gas");
+        _tip = renderer.Load("/ui/interfaces/backend/world_tip/world_tip.gas") ?? new Ds2PanelDocument();
+        _handbook = renderer.Load("/ui/interfaces/backend/journal/books/handbook/handbook.gas");
+        _handbookPage = renderer.Load("/ui/interfaces/backend/journal/pages/page_handbook_1/page_handbook_1.gas");
         Console.WriteLine($"[ds2-ui] world_tip.gas: {_tip.Widgets.Count} widgets; " +
                           $"handbook.gas: {_handbook?.Widgets.Count ?? 0}; " +
                           $"page_handbook_1.gas: {_handbookPage?.Widgets.Count ?? 0}");

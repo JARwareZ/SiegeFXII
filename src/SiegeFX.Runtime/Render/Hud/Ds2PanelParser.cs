@@ -20,9 +20,14 @@ internal sealed partial class Ds2PanelLibrary
     readonly Dictionary<string, Template> _templates = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, Ds2GridImage> _grids = new(StringComparer.OrdinalIgnoreCase);
     readonly AssetResolver? _resolver;
+    readonly Func<string, byte[]?>? _pathLoader;
     readonly Dictionary<string, Ds2PanelDocument?> _cache = new(StringComparer.OrdinalIgnoreCase);
 
-    public Ds2PanelLibrary(AssetResolver? resolver) => _resolver = resolver;
+    public Ds2PanelLibrary(AssetResolver? resolver, Func<string, byte[]?>? pathLoader = null)
+    {
+        _resolver = resolver;
+        _pathLoader = pathLoader;
+    }
 
     public static Ds2PanelLibrary FromSources(IEnumerable<string> gasSources)
     {
@@ -66,7 +71,9 @@ internal sealed partial class Ds2PanelLibrary
             }
             var tpl = new Template();
             CollectAttrs(root, tpl.Attrs);
-            CollectMessages(root, tpl.Messages);
+            var msgNode = root.Children.FirstOrDefault(c =>
+                c.Header.TrimStart().StartsWith("messages", StringComparison.OrdinalIgnoreCase));
+            if (msgNode is not null) CollectMessages(msgNode, tpl.Messages);
             _templates[name] = tpl;
         }
     }
@@ -105,6 +112,17 @@ internal sealed partial class Ds2PanelLibrary
         if (_resolver is not null && _resolver.TryLoadByBasename(basename, out var bytes))
             doc = LoadText(GasDocument.DecodeText(bytes), basename);
         _cache[basename] = doc;
+        return doc;
+    }
+
+    public Ds2PanelDocument? LoadByPath(string path)
+    {
+        if (_cache.TryGetValue(path, out var cached)) return cached;
+        Ds2PanelDocument? doc = null;
+        var bytes = _pathLoader?.Invoke(path);
+        if (bytes is not null && bytes.Length > 0)
+            doc = LoadText(GasDocument.DecodeText(bytes), path);
+        _cache[path] = doc;
         return doc;
     }
 

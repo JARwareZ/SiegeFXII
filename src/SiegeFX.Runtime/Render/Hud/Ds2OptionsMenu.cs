@@ -26,13 +26,13 @@ internal sealed partial class Ds2OptionsMenu
 
     public Ds2OptionsMenu(Ds2PanelRenderer renderer)
     {
-        _main = WithSize(renderer.Load("options.gas"), 800, 600);
-        _video = WithSize(renderer.Load("options_video.gas"), 800, 600);
-        _audio = WithSize(renderer.Load("options_audio.gas"), 800, 600);
-        _input = WithSize(renderer.Load("options_input.gas"), 800, 600);
-        _game = WithSize(renderer.Load("options_game.gas"), 800, 600);
-        _bindings = WithSize(renderer.Load("options_bindings.gas"), 800, 600);
-        _filters = WithSize(renderer.Load("options_item_filters.gas"), 800, 600);
+        _main = WithSize(renderer.Load("/ui/interfaces/backend/options/options.gas"), 800, 600);
+        _video = WithSize(renderer.Load("/ui/interfaces/backend/options_video/options_video.gas"), 800, 600);
+        _audio = WithSize(renderer.Load("/ui/interfaces/backend/options_audio/options_audio.gas"), 800, 600);
+        _input = WithSize(renderer.Load("/ui/interfaces/backend/options_input/options_input.gas"), 800, 600);
+        _game = WithSize(renderer.Load("/ui/interfaces/backend/options_game/options_game.gas"), 800, 600);
+        _bindings = WithSize(renderer.Load("/ui/interfaces/backend/options_bindings/options_bindings.gas"), 800, 600);
+        _filters = WithSize(renderer.Load("/ui/interfaces/backend/options_item_filters/options_item_filters.gas"), 800, 600);
         Console.WriteLine($"[ds2-ui] options.gas: {_main.Widgets.Count} widgets; tabs " +
                           $"video={_video.Widgets.Count} audio={_audio.Widgets.Count} " +
                           $"input={_input.Widgets.Count} game={_game.Widgets.Count} " +

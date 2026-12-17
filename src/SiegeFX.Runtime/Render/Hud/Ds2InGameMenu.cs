@@ -30,9 +30,9 @@ internal sealed class Ds2InGameMenu
 
     public Ds2InGameMenu(Ds2PanelRenderer renderer)
     {
-        _menu = renderer.Load("in_game_menu.gas")
+        _menu = renderer.Load("/ui/interfaces/backend/in_game_menu/in_game_menu.gas")
                 ?? new Ds2PanelDocument { Name = "in_game_menu.gas", AuthoredWidth = 640, AuthoredHeight = 480 };
-        _dialog = renderer.Load("backend_dialog.gas")
+        _dialog = renderer.Load("/ui/interfaces/backend/backend_dialog/backend_dialog.gas")
                   ?? new Ds2PanelDocument { Name = "backend_dialog.gas" };
         Console.WriteLine($"[ds2-ui] in_game_menu.gas: {_menu.Widgets.Count} widgets; " +
                           $"backend_dialog.gas: {_dialog.Widgets.Count} widgets");

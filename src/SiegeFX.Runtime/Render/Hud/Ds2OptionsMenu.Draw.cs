@@ -77,6 +77,8 @@ internal sealed partial class Ds2OptionsMenu
         {
             HoverName = HoverName,
             PressedName = PressedName,
+            Visible = w => w.Name is "button_attack_automation_text"
+                or "button_defend_automation_text" || w.Visible,
             Text = w => overrides.TryGetValue(w.Name, out var v) ? v : null,
             SliderFraction = w => SliderFraction(w.Name, s),
         };

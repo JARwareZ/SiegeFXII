@@ -71,7 +71,11 @@ internal sealed partial class Ds2SaveLoadModals
         int vw, int vh, float alpha)
     {
         if (icons is null) return;
-        var state = new Ds2PanelState { Visible = _ => alpha > 0f };
+        var state = new Ds2PanelState
+        {
+            Visible = _ => alpha > 0f,
+            Texture = w => w.Name == "saveload_bar" ? "b_gui_el_progressbar-mid" : null,
+        };
         r.DrawDocument(icons, text, null, _quickSave, vw, vh, state);
     }
 

@@ -25,14 +25,16 @@ internal sealed partial class Ds2PanelRenderer : IDisposable
     public int TextureCount => _textures.Count(kv => kv.Value is not null);
     public int FontCount => _fontsRegistered.Count;
 
-    public Ds2PanelRenderer(GL gl, AssetResolver resolver)
+    public Ds2PanelRenderer(GL gl, AssetResolver resolver,
+        Func<string, byte[]?>? pathLoader = null)
     {
         _gl = gl;
         _resolver = resolver;
-        _library = new Ds2PanelLibrary(resolver).LoadCommonFromResolver();
+        _library = new Ds2PanelLibrary(resolver, pathLoader).LoadCommonFromResolver();
     }
 
-    public Ds2PanelDocument? Load(string basename) => _library.LoadByBasename(basename);
+    public Ds2PanelDocument? Load(string name) => name.StartsWith('/')
+        ? _library.LoadByPath(name) : _library.LoadByBasename(name);
 
     public GlTexture? Tex(string? name)
     {

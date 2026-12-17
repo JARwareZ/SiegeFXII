@@ -31,9 +31,9 @@ internal sealed partial class Ds2SaveLoadModals
 
     public Ds2SaveLoadModals(Ds2PanelRenderer renderer)
     {
-        _loadsave = WithSize(renderer.Load("loadsave_game.gas"), 640, 480);
-        _quickSave = WithSize(renderer.Load("quick_save.gas"), 640, 480);
-        _frontendLoad = renderer.Load("load_game.gas");
+        _loadsave = WithSize(renderer.Load("/ui/interfaces/backend/loadsave_game/loadsave_game.gas"), 640, 480);
+        _quickSave = WithSize(renderer.Load("/ui/interfaces/backend/quick_save/quick_save.gas"), 640, 480);
+        _frontendLoad = renderer.Load("/ui/interfaces/frontend/load_game/load_game.gas");
         Console.WriteLine($"[ds2-ui] loadsave_game.gas: {_loadsave.Widgets.Count} widgets; " +
                           $"quick_save.gas: {_quickSave.Widgets.Count} widgets; " +
                           $"frontend load_game.gas: {_frontendLoad?.Widgets.Count ?? 0} widgets");

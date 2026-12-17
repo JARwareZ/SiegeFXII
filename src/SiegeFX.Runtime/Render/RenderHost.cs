@@ -15067,7 +15067,7 @@ void main()
         _ds2PanelsTried = true;
         try
         {
-            _ds2PanelRenderer = new Hud.Ds2PanelRenderer(_gl, _playResolver);
+            _ds2PanelRenderer = new Hud.Ds2PanelRenderer(_gl, _playResolver, Ds2LogicPathBytes);
             _ds2InGameMenu = new Hud.Ds2InGameMenu(_ds2PanelRenderer);
             _ds2Overlays = new Hud.Ds2DefeatVictory(_ds2PanelRenderer);
             _ds2SaveLoad = new Hud.Ds2SaveLoadModals(_ds2PanelRenderer);
@@ -15082,6 +15082,17 @@ void main()
             Console.Error.WriteLine($"[ds2-ui] init failed: {ex.Message}");
         }
         return _ds2PanelRenderer;
+    }
+
+    private byte[]? Ds2LogicPathBytes(string path)
+    {
+        try
+        {
+            if (_playLogicTank is null) return null;
+            var reader = new SiegeFX.Core.Tank.TankReader(_playLogicTank);
+            return reader.TryGetFile(path, out _) ? reader.ExtractToMemory(path) : null;
+        }
+        catch { return null; }
     }
 
     private void PrepareDs2PanelFonts()

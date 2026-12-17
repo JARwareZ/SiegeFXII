@@ -22,11 +22,11 @@ internal sealed class Ds2DefeatVictory
 
     public Ds2DefeatVictory(Ds2PanelRenderer renderer)
     {
-        _defeatMenu = renderer.Load("defeat_menu.gas")
+        _defeatMenu = renderer.Load("/ui/interfaces/backend/defeat_menu/defeat_menu.gas")
             ?? new Ds2PanelDocument { AuthoredWidth = 640, AuthoredHeight = 480 };
-        _defeatDialog = WithSize(renderer.Load("defeat_dialog.gas"), 640, 480);
-        _endGame = renderer.Load("end_game.gas") ?? new Ds2PanelDocument();
-        _respawn = WithSize(renderer.Load("multiplayer_respawn.gas"), 640, 480);
+        _defeatDialog = WithSize(renderer.Load("/ui/interfaces/backend/defeat_dialog/defeat_dialog.gas"), 640, 480);
+        _endGame = renderer.Load("/ui/interfaces/backend/end_game/end_game.gas") ?? new Ds2PanelDocument();
+        _respawn = WithSize(renderer.Load("/ui/interfaces/backend/multiplayer_respawn/multiplayer_respawn.gas"), 640, 480);
         Console.WriteLine($"[ds2-ui] overlays: defeat_menu={_defeatMenu.Widgets.Count} " +
                           $"defeat_dialog={_defeatDialog.Widgets.Count} end_game={_endGame.Widgets.Count} " +
                           $"respawn={_respawn.Widgets.Count} widgets");

@@ -11,15 +11,18 @@ internal sealed partial class Ds2PanelRenderer
         Ds2UiTransform.Fit(vw, vh, doc.AuthoredWidth, doc.AuthoredHeight);
 
     public Ds2PanelWidget? Hit(Ds2PanelDocument doc, int vw, int vh, float px, float py,
+        Func<Ds2PanelWidget, bool>? filter = null) =>
+        HitDocument(doc, vw, vh, px, py, filter);
+
+    public static Ds2PanelWidget? HitDocument(Ds2PanelDocument doc, int vw, int vh, float px, float py,
         Func<Ds2PanelWidget, bool>? filter = null)
     {
-        if (doc.Widgets.Count == 0) return null;
         var xf = Transform(doc, vw, vh);
         for (int i = doc.Widgets.Count - 1; i >= 0; i--)
         {
             var w = doc.Widgets[i];
-            if (!w.Visible) continue;
-            if (filter is null ? !w.IsActionable : !filter(w)) continue;
+            if (!w.Visible || !w.IsActionable) continue;
+            if (filter is not null && !filter(w)) continue;
             if (xf.Map(w.Rect).Contains(px, py)) return w;
         }
         return null;

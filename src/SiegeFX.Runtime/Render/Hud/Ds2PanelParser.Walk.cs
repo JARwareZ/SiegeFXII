@@ -25,7 +25,17 @@ internal sealed partial class Ds2PanelLibrary
             foreach (var kv in attrs) merged[kv.Key] = kv.Value;
             attrs = merged;
             var mergedMsgs = new Dictionary<string, string>(tpl.Messages, StringComparer.OrdinalIgnoreCase);
-            foreach (var kv in messages) mergedMsgs[kv.Key] = kv.Value;
+            foreach (var kv in messages)
+            {
+                if (mergedMsgs.TryGetValue(kv.Key, out var baseMsg)
+                    && (baseMsg.Contains("loadtexture(", StringComparison.OrdinalIgnoreCase)
+                        || baseMsg.Contains("loadgridimage(", StringComparison.OrdinalIgnoreCase))
+                    && !(kv.Value.Contains("loadtexture(", StringComparison.OrdinalIgnoreCase)
+                        || kv.Value.Contains("loadgridimage(", StringComparison.OrdinalIgnoreCase)))
+                    mergedMsgs[kv.Key] = kv.Value + " & " + baseMsg;
+                else
+                    mergedMsgs[kv.Key] = kv.Value;
+            }
             messages = mergedMsgs;
         }
         string? Str(string key) => attrs.TryGetValue(key, out var v) ? Unquote(v) : null;
