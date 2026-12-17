@@ -17,7 +17,7 @@ internal static class Ds2CharacterDraw
         int vw, int vh, Ds2PanelWidget w, Ds2UiTransform xf, Vector4 tint)
     {
         if (string.IsNullOrEmpty(w.Texture)) return;
-        r.DrawTexture(icons, vw, vh, w.Texture, xf.Map(w.Rect), tint, w.Uv, w.TileUv);
+        r.DrawTexture(icons, vw, vh, w.Texture, xf.Map(w.Rect), tint, w.Uv, w.TileUv, w.Rotation);
     }
 
     /// <summary>Draw a status-bar widget clipped horizontally to <paramref name="fraction"/>
@@ -37,7 +37,8 @@ internal static class Ds2CharacterDraw
             uv.X0 + (uv.X1 - uv.X0) * fraction, uv.Y1);
         bool tiled = w.TileUv || uv.X1 - uv.X0 > 1.001f;
         r.DrawTexture(icons, vw, vh, w.Texture,
-            new Ds2UiRect(rr.X0, rr.Y0, rr.X0 + width, rr.Y1), tint, clipped, tiled);
+            new Ds2UiRect(rr.X0, rr.Y0, rr.X0 + width, rr.Y1), tint, clipped, tiled,
+            w.Rotation);
     }
 
     public static void DrawText(TextRenderer text, int vw, int vh, Ds2PanelWidget w,

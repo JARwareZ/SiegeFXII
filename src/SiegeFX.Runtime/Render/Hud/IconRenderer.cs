@@ -177,6 +177,61 @@ void main() {
         _gl.BindVertexArray(0);
     }
 
+    /// <summary>Draw a cropped sub-region rotated in-place inside the axis-aligned
+    /// rect (DS2 rotate_angle semantics: the image rotates about its center and
+    /// its rotated bounds fill the rect). UV inputs are visual top-down.</summary>
+    public void DrawIconRotated(int viewportW, int viewportH, GlTexture tex,
+                                int x, int y, int w, int h, float angleRad,
+                                Vector4 tint, float uMin, float vMin,
+                                float uMax, float vMax)
+    {
+        if (w <= 0 || h <= 0 || tint.W <= 0f) return;
+        float c = MathF.Cos(angleRad), s = MathF.Sin(angleRad);
+        float du = uMax - uMin, dv = vMax - vMin;
+        void Uv(float px, float py, out float u, out float v)
+        {
+            float qx = c * px + s * py;
+            float qy = -s * px + c * py;
+            u = uMin + (qx + 0.5f) * du;
+            v = vMin + (qy + 0.5f) * dv;
+        }
+        Uv(-0.5f, -0.5f, out float u0, out float v0);
+        Uv(-0.5f,  0.5f, out float u1, out float v1);
+        Uv( 0.5f,  0.5f, out float u2, out float v2);
+        Uv( 0.5f, -0.5f, out float u3, out float v3);
+        float px0 = x, py0 = y, px1 = x + w, py1 = y + h;
+        int wi = 0;
+        void Emit(float px, float py, float uu, float vv)
+        {
+            _verts[wi++] = px;
+            _verts[wi++] = py;
+            _verts[wi++] = uu;
+            _verts[wi++] = 1f - vv;
+        }
+        Emit(px0, py0, u0, v0);
+        Emit(px0, py1, u1, v1);
+        Emit(px1, py1, u2, v2);
+        Emit(px0, py0, u0, v0);
+        Emit(px1, py1, u2, v2);
+        Emit(px1, py0, u3, v3);
+        _shader.Use();
+        _shader.SetVec4("uTint", tint.X, tint.Y, tint.Z, tint.W);
+        var loc = _gl.GetUniformLocation(_shader.Handle, "uViewport");
+        if (loc >= 0) _gl.Uniform2(loc, (float)viewportW, (float)viewportH);
+        tex.Bind(TextureUnit.Texture0);
+        _shader.SetInt("uTex", 0);
+        _gl.BindVertexArray(_vao);
+        _gl.BindBuffer(GLEnum.ArrayBuffer, _vbo);
+        unsafe
+        {
+            fixed (float* p = _verts)
+                _gl.BufferData(GLEnum.ArrayBuffer, (nuint)(_verts.Length * sizeof(float)),
+                    p, GLEnum.DynamicDraw);
+        }
+        _gl.DrawArrays(GLEnum.Triangles, 0, (uint)VerticesPerQuad);
+        _gl.BindVertexArray(0);
+    }
+
     public void Dispose()
     {
         _shader.Dispose();

@@ -6,7 +6,8 @@ namespace SiegeFX.Runtime.Render.Hud;
 internal sealed partial class Ds2PanelRenderer
 {
     public void DrawTexture(IconRenderer icons, int vw, int vh, string? texName,
-        Ds2UiRect r, Vector4 tint, Ds2UiRect? gasUv = null, bool tiled = false)
+        Ds2UiRect r, Vector4 tint, Ds2UiRect? gasUv = null, bool tiled = false,
+        float rotation = 0f)
     {
         var tex = Tex(texName);
         if (tex is null) return;
@@ -14,14 +15,21 @@ internal sealed partial class Ds2PanelRenderer
         int w = (int)MathF.Round(r.Width), h = (int)MathF.Round(r.Height);
         if (w <= 0 || h <= 0) return;
         var uv = gasUv ?? Ds2UiUv.Full;
+        if (MathF.Abs(rotation) > 1e-4f)
+        {
+            var vuv = Ds2UiUv.ToVisualTopDown(uv);
+            icons.DrawIconRotated(vw, vh, tex, x, y, w, h, rotation, tint,
+                vuv.X0, vuv.Y0, vuv.X1, vuv.Y1);
+            return;
+        }
         if (tiled)
         {
             DrawTiled(icons, vw, vh, tex, x, y, w, h, tint, uv);
             return;
         }
-        var vuv = Ds2UiUv.ToVisualTopDown(uv);
+        var vuv2 = Ds2UiUv.ToVisualTopDown(uv);
         icons.DrawIcon(vw, vh, tex, x, y, w, h, tint,
-            vuv.X0, vuv.Y0, vuv.X1, vuv.Y1);
+            vuv2.X0, vuv2.Y0, vuv2.X1, vuv2.Y1);
     }
 
     void DrawTiled(IconRenderer icons, int vw, int vh, GlTexture tex,

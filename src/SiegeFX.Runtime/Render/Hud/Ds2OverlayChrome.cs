@@ -90,7 +90,7 @@ internal sealed partial class Ds2OverlayHud
             {
                 _r.DrawTexture(icons, vw, vh, w.Texture, r,
                     new Vector4(1f, 1f, 1f, Math.Clamp(w.Alpha * alpha, 0f, 1f)),
-                    w.Uv, w.TileUv);
+                    w.Uv, w.TileUv, w.Rotation);
                 continue;
             }
             string? s = w.Name switch
@@ -122,7 +122,7 @@ internal sealed partial class Ds2OverlayHud
             if (!w.Visible || string.IsNullOrEmpty(w.Texture)) continue;
             _r.DrawTexture(icons, vw, vh, w.Texture, xf.Map(w.Rect),
                 new Vector4(1f, 1f, 1f, Math.Clamp(w.Alpha, 0f, 1f)),
-                w.Uv, w.TileUv);
+                w.Uv, w.TileUv, w.Rotation);
         }
     }
 }

@@ -39,6 +39,20 @@ public class Ds2PanelTests
             Assert.Equal("b_box-off", check.Texture);
             Assert.Equal("b_box-on", check.CheckTexture);
 
+            const string rotatedGas = """
+                [t:interface,n:radar_overlay]
+                {
+                    [t:window,n:window_border_10]
+                    {
+                        rect = 645,266,692,380;
+                        rotate_angle = 1.570796;
+                        texture = b_gui_ig_m_journal_map_border;
+                    }
+                }
+                """;
+            var rotated = Ds2PanelLibrary.FromSources(new[] { rotatedGas });
+            Assert.Equal(1.570796f,
+                rotated.LoadText(rotatedGas, "radar_overlay.gas").Find("window_border_10")!.Rotation, 5);
             var slider = doc.Find("slider_gamma")!;
             Assert.Equal("b_slider-mid", slider.Texture);
             Assert.True(slider.TileUv);

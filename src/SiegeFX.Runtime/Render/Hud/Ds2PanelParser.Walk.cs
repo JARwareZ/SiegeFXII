@@ -91,6 +91,7 @@ internal sealed partial class Ds2PanelLibrary
                 .FirstOrDefault(a => a is not null),
             ParentName = null,
             ParentButtonRect = MapKind(kind) == Ds2PanelKind.Text ? parentButton : null,
+            Rotation = Float("rotate_angle"),
             Visible = visible,
             Enabled = enabled,
             Active = Bool("active", false),

@@ -18,7 +18,7 @@ internal sealed partial class Ds2PanelRenderer
                 (int)MathF.Round(r.Width), (int)MathF.Round(r.Height), tint, xf.Scale))
             return;
         if (tex is not null)
-            DrawTexture(icons, vw, vh, tex, r, tint, w.Uv, w.TileUv);
+            DrawTexture(icons, vw, vh, tex, r, tint, w.Uv, w.TileUv, w.Rotation);
     }
 
     void DrawButton(Ds2PanelWidget w, IconRenderer? icons, int vw, int vh, Ds2UiTransform xf,
@@ -48,7 +48,7 @@ internal sealed partial class Ds2PanelRenderer
                 (int)MathF.Round(r.Width), (int)MathF.Round(r.Height), tint, xf.Scale))
             return;
         if (tex is not null)
-            DrawTexture(icons, vw, vh, tex, r, tint, w.Uv, w.TileUv);
+            DrawTexture(icons, vw, vh, tex, r, tint, w.Uv, w.TileUv, w.Rotation);
     }
 
     void DrawCheckbox(Ds2PanelWidget w, IconRenderer? icons, int vw, int vh,
@@ -61,7 +61,8 @@ internal sealed partial class Ds2PanelRenderer
             : w.Texture;
         if (disabled && w.DisabledTexture is not null) tex = w.DisabledTexture;
         if (tex is null) tex = checkedNow ? "b_gui_el_checkbox-up" : "b_gui_el_checkbox-down";
-        DrawTexture(icons, vw, vh, state.Texture?.Invoke(w) ?? tex, r, tint);
+        DrawTexture(icons, vw, vh, state.Texture?.Invoke(w) ?? tex, r, tint, null, false,
+            w.Rotation);
     }
 
     void DrawCombo(Ds2PanelWidget w, IconRenderer? icons, TextRenderer? text, int vw, int vh,
@@ -91,7 +92,7 @@ internal sealed partial class Ds2PanelRenderer
         if (icons is null) return;
         string? track = w.Texture ?? "b_gui_el_slider-mid";
         var uv = w.Uv ?? Ds2UiUv.Full;
-        DrawTexture(icons, vw, vh, track, r, tint, uv, tiled: true);
+        DrawTexture(icons, vw, vh, track, r, tint, uv, tiled: true, w.Rotation);
         float frac = Math.Clamp(state.SliderFraction?.Invoke(w) ?? 0f, 0f, 1f);
         if (disabled) return;
         int gh = Math.Max(1, (int)MathF.Round(r.Height));

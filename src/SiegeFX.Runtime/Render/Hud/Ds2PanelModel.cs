@@ -57,6 +57,7 @@ internal sealed class Ds2PanelWidget
     public string? Action { get; init; }
     public string? ParentName { get; init; }
     public Ds2UiRect? ParentButtonRect { get; init; }
+    public float Rotation { get; init; }
     public bool Visible { get; init; } = true;
     public bool Enabled { get; init; } = true;
     public bool Active { get; init; }
