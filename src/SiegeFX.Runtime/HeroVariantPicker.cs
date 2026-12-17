@@ -171,6 +171,9 @@ internal sealed class HeroVariantPicker
     public TemplateOverride? BuildOverride(TemplateStore store, Template template)
     {
         if (!HeroBodies.IsFarm(Gender)) return null;   // the dwarf and skeleton keep their own look
+        // DS2 heroes author their own suit model, DS2 textures, and equipment;
+        // the DS1 farmboy/farmgirl skin/clothing naming must never touch them.
+        if (EquipmentResolver.IsDs2ArmorTemplate(store, template)) return null;
         if (BodyTypeIdx < 0 && SkinSuffix is null && HairSuffix is null
             && PantsSuffix is null && ShirtIdx == 0 && FaceIdx == 0
             && StyleIdx == 0 && PantsIdx == 0) return null;

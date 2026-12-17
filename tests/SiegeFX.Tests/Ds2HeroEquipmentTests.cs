@@ -91,4 +91,24 @@ public class Ds2HeroEquipmentTests
         }
         finally { tank.Dispose(); File.Delete(tmp); }
     }
+
+    [Fact]
+    public void Ds1FarmboyOverrideIsIgnoredForDs2HeroTemplate()
+    {
+        var store = new TemplateStore();
+        store.RegisterFromGasText(Gas);
+        Assert.True(store.TryGet("hero_human_male", out var hero));
+        Assert.True(store.TryGet("ds1_farmboy", out var farmboy));
+        var picker = new SiegeFX.Runtime.HeroVariantPicker
+        {
+            Gender = SiegeFX.Runtime.HeroGender.Boy,
+            BodyTypeIdx = 1, FaceIdx = 2, HeadIdx = 1,
+        };
+        Assert.Null(picker.BuildOverride(store, hero!));
+        var ov = picker.BuildOverride(store, farmboy!);
+        Assert.NotNull(ov);
+        Assert.Equal("m_c_gah_fb_pos_a2", ov!.ModelName);
+        Assert.StartsWith("b_c_gah_fb_skin_", ov.SkinTextureName);
+        Assert.StartsWith("b_c_pos_a2_", ov.ClothingTextureName);
+    }
 }

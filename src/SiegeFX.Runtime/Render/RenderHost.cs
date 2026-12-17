@@ -1700,6 +1700,9 @@ public sealed partial class RenderHost : IDisposable
     // cycles the skin; Shirt/Pants cycle their overlays. The full picker of the
     // spawned player is kept so the created look carries into the game.
     private HeroVariantPicker? _playerPicker;
+    // DS2 hero path: template authors its own DS2 suit, textures, head, and
+    // equipment; DS1 creator composite / override paths must stay inactive.
+    private bool _playerIsDs2;
     private HeroGender? _ccOptGender;
     private int _perfFrames;
     private double _perfSeconds, _perfWorst;
@@ -17604,14 +17607,14 @@ void main()
                 var ct = LoadEquipmentTexture("__chest__", _chestTexOverrideName);
                 BodyDiag($"slot{textureIndex}-chest-{(ct is null ? "MISS" : "ok")}",
                     $"player slot {textureIndex}: CHEST override '{_chestTexOverrideName}' -> " +
-                    $"{(ct is null ? "NULL (falls through!)" : "ok")}");
-                return ct;
+                    $"{(ct is null ? "MISS (falls through to texset)" : "ok")}");
+                if (ct is not null) return ct;
             }
 
             // SC-CD-COMPOSITE — the created appearance carries into the game:
             // composite the player's two slots from the picker chosen at spawn.
             // (Equipped chest armor above already won slot 1 if present.)
-            if (_playerPicker is not null)
+            if (_playerPicker is not null && !_playerIsDs2)
             {
                 var t = ResolveCreatorTexture(_playerPicker, textureIndex);
                 BodyDiag($"slot{textureIndex}-creator-{(t is null ? "null" : "ok")}",
@@ -30944,7 +30947,6 @@ void main()
         // env-var path (heroName: null), which used to clobber it to "" —
         // the reason no character's name ever reached its first save.
         if (!string.IsNullOrEmpty(heroName)) _heroName = heroName;
-        _heroVariant = pick;
 
         string playerTemplate = HeroBodies.Template(pick.Gender);
         // DS2 replaces DS1's farmboy/farmgirl archetypes with its own hero
@@ -30956,6 +30958,11 @@ void main()
             if (_templateStore.TryGet(ds2Template, out _))
                 playerTemplate = ds2Template;
         }
+        bool isDs2Hero = _templateStore is not null
+            && _templateStore.TryGet(playerTemplate, out var ds2CheckTpl)
+            && SiegeFX.Core.Assets.EquipmentResolver.IsDs2ArmorTemplate(_templateStore, ds2CheckTpl);
+        _playerIsDs2 = isDs2Hero;
+        _heroVariant = isDs2Hero ? null : pick;
         // Scid 0xffffff00 is well clear of region actor.gas scids (region scids are
         // 0x01xxxxxx); any stable out-of-band value works, this one is easy to spot
         // in the combat log.
@@ -31005,7 +31012,7 @@ void main()
         // the template so 'a3' picks m_c_gah_fb_pos_a3 for boy, m_c_gah_fg_pos_a3
         // for girl, etc. — we don't hardcode 'gah_fb'.
         SiegeFX.Core.Actors.TemplateOverride? heroOverride = null;
-        if (_templateStore is not null
+        if (!isDs2Hero && _templateStore is not null
             && _templateStore.TryGet(playerTemplate, out var pickTpl))
         {
             heroOverride = pick.BuildOverride(_templateStore, pickTpl);
@@ -31023,7 +31030,7 @@ void main()
         bool realPick = pick.BodyTypeIdx >= 0
                         || !string.IsNullOrEmpty(pick.SkinSuffix)
                         || !string.IsNullOrEmpty(pick.PantsSuffix);
-        _playerPicker = realPick ? pick : null;
+        _playerPicker = !isDs2Hero && realPick ? pick : null;
         var overrides = heroOverride is null
             ? null
             : new Dictionary<string, SiegeFX.Core.Actors.TemplateOverride>(StringComparer.OrdinalIgnoreCase)
@@ -31625,7 +31632,21 @@ void main()
     private void LoadPlayerHeadLayer(SiegeFX.Core.Assets.Template playerTemplate)
     {
         if (_gl is null || _playResolver is null || _player is null) return;
-        var name = HeadMeshFor(_playerPicker ?? _heroVariant);
+        string? name;
+        if (_playerIsDs2)
+        {
+            // DS2 heroes author their head directly on the template
+            // ([inventory] custom_head); never consult the DS1 creator heads.
+            name = _templateStore?.GetAttribute(playerTemplate, "inventory", "custom_head")
+                ?.Trim().Trim('"');
+            if (string.Equals(name, "default", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "<none>", StringComparison.OrdinalIgnoreCase))
+                name = null;
+        }
+        else
+        {
+            name = HeadMeshFor(_playerPicker ?? _heroVariant);
+        }
         if (name is null || !_playResolver.TryLoadModel(name, out var bytes)) return;
         SiegeFX.Core.Assets.AspMesh asp;
         SkinnedMesh sm;
@@ -31642,7 +31663,8 @@ void main()
             MeshBaseName = name, UsesBodyTextures = true,
         });
         _player.GlMesh?.HideBoneTriangles(_player.Actor.Mesh, HeroPreviewRenderer.HeadBone(_player.Actor.Mesh));
-        Console.WriteLine($"  equip: head '{name}' in place of the body's own");
+        Console.WriteLine($"  equip: head '{name}' in place of the body's own" +
+            (_playerIsDs2 ? " (DS2 template custom_head)" : ""));
     }
 
     /// <summary>True while a head mesh stands in for the hero body's own head.</summary>
@@ -42296,8 +42318,9 @@ void main()
                 if (s.IsPlayer)
                 {
                     var dp = s.CurrentTransform.Translation;
+                    var playerModel = _actorSpawner?.ModelNameOf(s.Actor.Mesh) ?? s.Actor.Template.Name;
                     BodyDiag("draw-player",
-                        $"drawing player body: mesh={s.Actor.Mesh.MeshName} " +
+                        $"drawing player body: model={playerModel} mesh={s.Actor.Mesh.MeshName} " +
                         $"subsets={s.Actor.Mesh.Subsets.Length} bones={s.Actor.Mesh.BoneCount} " +
                         $"clips={s.Actor.Clips.Length} scale={s.Actor.Stats.RenderScale:F2} " +
                         $"pos=({dp.X:F1},{dp.Y:F1},{dp.Z:F1})");
@@ -46244,7 +46267,7 @@ void main()
         // composite axes (v14+, FaceIdx >= 0) or a legacy body pick
         // (BodyTypeIdx >= 0). Placeholders (creator bypassed) restore
         // nothing so the spawn appearance stays untouched.
-        bool realVariant = ps.Variant is not null
+        bool realVariant = !_playerIsDs2 && ps.Variant is not null
             && (ps.Variant.FaceIdx >= 0 || ps.Variant.BodyTypeIdx >= 0);
         BodyDiag("load-variant",
             $"load: saved variant {(ps.Variant is null ? "<none>" : $"gender={ps.Variant.Gender} body={ps.Variant.BodyTypeIdx} face={ps.Variant.FaceIdx} style={ps.Variant.StyleIdx} head={ps.Variant.HeadIdx} shirt={ps.Variant.ShirtIdx} pants={ps.Variant.PantsIdx}")} " +
