@@ -60,6 +60,8 @@ public sealed partial class RenderHost : IDisposable
     private Hud.Ds2InGameMenu? _ds2InGameMenu;
     private Hud.Ds2DefeatVictory? _ds2Overlays;
     private Hud.Ds2SaveLoadModals? _ds2SaveLoad;
+    private Hud.Ds2WorldTipPanel? _ds2WorldTip;
+    private IReadOnlyList<SiegeFX.Core.Assets.WorldTip>? _ds2Tips;
     private bool _ds2PanelsTried;
     private float _ds2QuickSaveTimer;
     private string? _ds2SaveHover, _ds2SavePressed, _ds2LoadHover, _ds2LoadPressed;
@@ -6371,6 +6373,7 @@ public sealed partial class RenderHost : IDisposable
             var reader = new SiegeFX.Core.Tank.TankReader(_playMapTank);
             var tips = SiegeFX.Core.Assets.WorldTips.Load(reader, tipsPath);
             _handbook.SetTips(tips);
+            _ds2Tips = tips;
             _handbook.Disabled = _tipsDisabled;
             // SC-DEFEAT-TIP — the event-driven defeat tip rides along.
             _defeatTip = SiegeFX.Core.Assets.WorldTips.LoadDefeatTip(reader, tipsPath);
@@ -12743,7 +12746,13 @@ void main()
                 if (_handbook.IsOpen && btn == MouseButton.Left)
                 {
                     var fb = _window.FramebufferSize;
-                    _handbook.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2TipD && _ds2WorldTip is not null)
+                    {
+                        var mp = MousePx(m);
+                        _ds2WorldTip.OnMouseDown(ds2TipD, fb.X, fb.Y, mp.X, mp.Y);
+                    }
+                    else
+                        _handbook.OnMouseDown((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y);
                     return;
                 }
                 // Phase 15d — pause menu eats LMB while it's open so a click on
@@ -14073,8 +14082,21 @@ void main()
                 if (_handbook.IsOpen && btn == MouseButton.Left)
                 {
                     var fb = _window.FramebufferSize;
-                    HandleHandbookResult(
-                        _handbook.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y));
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2TipU && _ds2WorldTip is not null)
+                    {
+                        var mp = MousePx(m);
+                        switch (_ds2WorldTip.OnMouseUp(ds2TipU, fb.X, fb.Y, mp.X, mp.Y))
+                        {
+                            case Hud.Ds2WorldTipResult.Close: OnHandbookClosed(); break;
+                            case Hud.Ds2WorldTipResult.ToggledDisable:
+                                _handbook.Disabled = !_handbook.Disabled;
+                                HandleHandbookResult(HandbookPanel.Result.ToggledDisable);
+                                break;
+                        }
+                    }
+                    else
+                        HandleHandbookResult(
+                            _handbook.OnMouseUp((int)MousePx(m).X, (int)MousePx(m).Y, fb.X, fb.Y));
                     return;
                 }
                 if (_pauseMenu.IsOpen && btn == MouseButton.Left)
@@ -14415,7 +14437,13 @@ void main()
                 if (_handbook.IsOpen)
                 {
                     var fb = _window.FramebufferSize;
-                    _handbook.OnMouseMove((int)pos.X, (int)pos.Y, fb.X, fb.Y);
+                    if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2TipM && _ds2WorldTip is not null)
+                    {
+                        var mp = ToFramebufferPx(pos);
+                        _ds2WorldTip.OnMouseMove(ds2TipM, fb.X, fb.Y, mp.X, mp.Y);
+                    }
+                    else
+                        _handbook.OnMouseMove((int)pos.X, (int)pos.Y, fb.X, fb.Y);
                 }
                 if (_dialogue.IsOpen)
                     _dialogue.OnMouseMove((int)pos.X, (int)pos.Y);
@@ -15001,6 +15029,7 @@ void main()
             _ds2InGameMenu = new Hud.Ds2InGameMenu(_ds2PanelRenderer);
             _ds2Overlays = new Hud.Ds2DefeatVictory(_ds2PanelRenderer);
             _ds2SaveLoad = new Hud.Ds2SaveLoadModals(_ds2PanelRenderer);
+            _ds2WorldTip = new Hud.Ds2WorldTipPanel(_ds2PanelRenderer);
             PrepareDs2PanelFonts();
             Console.WriteLine($"[ds2-ui] renderer ready: {_ds2PanelRenderer.TextureCount} cached DS2 textures, " +
                               $"{_ds2PanelRenderer.FontCount} DS2 fonts");
@@ -15019,6 +15048,7 @@ void main()
         if (_ds2InGameMenu is not null) docs.AddRange(_ds2InGameMenu.Documents);
         if (_ds2Overlays is not null) docs.AddRange(_ds2Overlays.Documents);
         if (_ds2SaveLoad is not null) docs.AddRange(_ds2SaveLoad.Documents);
+        if (_ds2WorldTip is not null) docs.AddRange(_ds2WorldTip.Documents);
         _ds2PanelRenderer.PrepareText(_textRenderer, docs);
     }
 
@@ -44544,8 +44574,22 @@ void main()
             }
             if (_handbook.IsOpen && _barRenderer is not null)
             {
-                _handbook.Draw(_barRenderer, _textRenderer!, _iconRenderer,
-                               TryGetGuiTexture, GetCommonTexture, size.X, size.Y);
+                if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2TipR && _ds2WorldTip is not null)
+                {
+                    SiegeFX.Core.Assets.WorldTip? curTip = null;
+                    if (_handbook.IsOneOff) curTip = _defeatTip;
+                    else if (_ds2Tips is not null && _handbook.CurrentIndex >= 0
+                             && _handbook.CurrentIndex < _ds2Tips.Count)
+                        curTip = _ds2Tips[_handbook.CurrentIndex];
+                    _ds2WorldTip.Draw(ds2TipR, _iconRenderer, _textRenderer, size.X, size.Y,
+                        curTip, _handbook.CurrentIndex, _handbook.Count, _handbook.BrowseMode,
+                        _handbook.IsOneOff, _handbook.Disabled);
+                }
+                else
+                {
+                    _handbook.Draw(_barRenderer, _textRenderer!, _iconRenderer,
+                                   TryGetGuiTexture, GetCommonTexture, size.X, size.Y);
+                }
             }
             // SC-MOUSE-FX — the drag marquee + bottom-center hover status line.
             DrawMouseHudFx(size.X, size.Y);
