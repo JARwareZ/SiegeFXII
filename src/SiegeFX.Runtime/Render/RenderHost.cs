@@ -12890,6 +12890,22 @@ void main()
                     var dfb = _window.FramebufferSize;
                     if (EnsureDs2Hud()?.MouseDown(dfb.X, dfb.Y, dmx, dmy) == true) return;
                 }
+                if (btn == MouseButton.Left && UsesDs2Hud && _player is not null
+                    && Ds2CharacterOpen && EnsureDs2PanelRenderer() is not null
+                    && _ds2Character is not null)
+                {
+                    var cfb = _window.FramebufferSize;
+                    var cmp = MousePx(m);
+                    var inv = ActiveInventory;
+                    var hit = _ds2Character.OnMouseDown(cfb.X, cfb.Y, cmp.X, cmp.Y,
+                        BuildDs2CharacterState(), inv, TryGetItemGridSize);
+                    if (hit.Kind == Hud.Ds2CharacterHitKind.InventoryItem)
+                        _ds2Character.Inventory.OnMouseDown(cfb.X, cfb.Y, cmp.X, cmp.Y,
+                            inv, TryGetItemGridSize);
+                    if (hit.Kind != Hud.Ds2CharacterHitKind.None
+                        || _ds2Character.Inventory.IsPointInPanel(cfb.X, cfb.Y, cmp.X, cmp.Y))
+                        return;
+                }
                 if (btn == MouseButton.Left && _player is not null && !UsesDs2Hud)
                 {
                     int mx = (int)MousePx(m).X, my = (int)MousePx(m).Y;
@@ -13798,6 +13814,32 @@ void main()
                     var click = EnsureDs2Hud()?.MouseUp(ufb.X, ufb.Y, (int)MousePx(m).X, (int)MousePx(m).Y);
                     if (click is not null) { OnDs2HudClick(click.Value.Name, click.Value.Action); return; }
                 }
+                if (btn == MouseButton.Left && UsesDs2Hud && _player is not null
+                    && Ds2CharacterOpen && EnsureDs2PanelRenderer() is not null
+                    && _ds2Character is not null)
+                {
+                    var cfb = _window.FramebufferSize;
+                    var cmp = MousePx(m);
+                    var inv = ActiveInventory;
+                    var state = BuildDs2CharacterState();
+                    bool dragging = _ds2Character.Inventory.IsDragging;
+                    var gridAct = dragging
+                        ? _ds2Character.Inventory.OnMouseUp(cfb.X, cfb.Y, cmp.X, cmp.Y,
+                            inv, TryGetItemGridSize)
+                        : default;
+                    var charClick = _ds2Character.OnMouseUp(cfb.X, cfb.Y, cmp.X, cmp.Y,
+                        state, inv, TryGetItemGridSize);
+                    if (dragging)
+                    {
+                        if (gridAct.Kind == Hud.Ds2InventoryActionKind.DropToWorld)
+                            DropInventoryItem(gridAct.ItemIndex);
+                        return;
+                    }
+                    if (charClick is not null) HandleDs2CharacterClick(charClick.Value);
+                    if (charClick is not null
+                        || _ds2Character.Inventory.IsPointInPanel(cfb.X, cfb.Y, cmp.X, cmp.Y))
+                        return;
+                }
                 // SC-EQUIP-ROUTING — DS1's press-drag-release equip: releasing
                 // a dragged cursor item over a paperdoll slot equips it there
                 // (MouseDown previously had the only paperdoll path, so the
@@ -14499,6 +14541,16 @@ void main()
                 if (_vendor.IsOpen)
                     _vendor.OnMouseMove((int)pos.X, (int)pos.Y,
                                         ActiveInventory.Count, _window.FramebufferSize.X, _window.FramebufferSize.Y);
+                if (UsesDs2Hud && Ds2CharacterOpen && _player is not null
+                    && _ds2Character is not null && EnsureDs2PanelRenderer() is not null)
+                {
+                    var cfb = _window.FramebufferSize;
+                    var cpos = ToFramebufferPx(pos);
+                    var inv = ActiveInventory;
+                    _ds2Character.Inventory.OnMouseMove((int)cpos.X, (int)cpos.Y);
+                    _ds2Character.OnMouseMove(cfb.X, cfb.Y, cpos.X, cpos.Y,
+                        BuildDs2CharacterState(), inv, TryGetItemGridSize);
+                }
                 if (_inventoryOpen)
                     _inventoryPanel.OnMouseMove((int)pos.X, (int)pos.Y);
                     // SC-INV-ARRANGE — hover state for the arrange button's
@@ -15077,6 +15129,63 @@ void main()
         return _ds2Hud;
     }
 
+    private bool Ds2CharacterOpen => _charPanelOpen || _inventoryOpen || _spellBookOpen;
+
+    private ActorRenderState? Ds2SheetActor()
+    {
+        var member = _paperdollTargetIndex <= 0
+            ? _player
+            : _party.FirstOrDefault(m => m.PartyIndex == _paperdollTargetIndex);
+        return member ?? _player;
+    }
+
+    private Ds2CharacterState BuildDs2CharacterState()
+    {
+        var actor = Ds2SheetActor();
+        if (actor is null) return new Ds2CharacterState();
+        bool player = _paperdollTargetIndex <= 0;
+        var progression = player ? _progression : _memberProgression.GetValueOrDefault(_paperdollTargetIndex);
+        float xpFrac = 0f;
+        if (progression is not null)
+        {
+            long span = progression.XpForNextLevel - progression.XpForCurrentLevel;
+            if (span > 0) xpFrac = (float)progression.XpIntoCurrentLevel / span;
+        }
+        var attack = player ? GetPlayerAttackStats() : actor.Actor.Stats;
+        int armor = ComputeArmorRating(ActiveEquipment);
+        string cls = player ? _playerStartingClass : ResolveMemberClass(actor);
+        int level = progression?.Level ?? 1;
+        var state = Ds2HostAdapters.BuildCharacterState(
+            ResolveMemberName(actor), $"{cls}, Level {level}", _progression?.Gold ?? 0,
+            xpFrac, actor.Actor.Stats, actor.Actor.Combat.CurrentLife,
+            actor.Actor.Combat.CurrentMana, attack, progression, armor, _ds2SkillPage);
+        state.CharacterModelView = _ds2CharacterModelView;
+        state.DisbandVisible = _paperdollTargetIndex > 0 && _party.Count > 1;
+        state.HasSpellbook = MemberHasSpellbook(_paperdollTargetIndex);
+        return state;
+    }
+
+    private Ds2CharacterContext BuildDs2CharacterContext() => new()
+    {
+        State = BuildDs2CharacterState(),
+        Inventory = ActiveInventory,
+        ItemIcon = TryGetItemIcon,
+        ItemGridSize = TryGetItemGridSize,
+        SpellIcon = ResolveSpellInventoryIcon,
+        EquipmentIcon = slot => slot is null ? null
+            : ResolvePaperdollSlotIcon(Ds2HostAdapters.Ds1PaperdollSlotFor(slot) ?? slot),
+        PaperdollModel = _paperdollTargetIndex <= 0 ? _playerPortraitLive : null,
+        SpellSlots = Ds2HostAdapters.BuildSpellSlots(BookFor(_paperdollTargetIndex)),
+    };
+
+    private void DrawDs2CharacterScreen(int vw, int vh)
+    {
+        if (_ds2Character is null || _iconRenderer is null || _player is null) return;
+        if (EnsureDs2PanelRenderer() is null) return;
+        _ds2Character.Draw(_ds2PanelRenderer!, _iconRenderer, _textRenderer, vw, vh,
+            BuildDs2CharacterContext());
+    }
+
     private Hud.Ds2PanelRenderer? EnsureDs2PanelRenderer()
     {
         if (_ds2PanelRenderer is not null || _ds2PanelsTried || _gl is null || _playResolver is null)
@@ -15090,6 +15199,7 @@ void main()
             _ds2SaveLoad = new Hud.Ds2SaveLoadModals(_ds2PanelRenderer);
             _ds2WorldTip = new Hud.Ds2WorldTipPanel(_ds2PanelRenderer);
             _ds2Options = new Hud.Ds2OptionsMenu(_ds2PanelRenderer);
+            _ds2Character = new Hud.Ds2CharacterScreen(_ds2PanelRenderer, Ds2LogicPathBytes);
             PrepareDs2PanelFonts();
             Console.WriteLine($"[ds2-ui] renderer ready: {_ds2PanelRenderer.TextureCount} cached DS2 textures, " +
                               $"{_ds2PanelRenderer.FontCount} DS2 fonts");
@@ -15139,6 +15249,7 @@ void main()
         if (_ds2SaveLoad is not null) docs.AddRange(_ds2SaveLoad.Documents);
         if (_ds2WorldTip is not null) docs.AddRange(_ds2WorldTip.Documents);
         if (_ds2Options is not null) docs.AddRange(_ds2Options.Documents);
+        if (_ds2Character is not null) docs.AddRange(_ds2Character.Documents);
         _ds2PanelRenderer.PrepareText(_textRenderer, docs);
     }
 
@@ -39519,6 +39630,7 @@ void main()
         var dropPos = feet + facing * 3.5f;
 
         _inventoryPanel.NotifyItemRemoved(index);
+        _ds2Character?.Inventory.NotifyItemRemoved(index);
         inv.RemoveAt(index);
 
         // Phase 9-SC-10 — if the dropped item was currently equipped (e.g. the
@@ -44252,6 +44364,8 @@ void main()
             //   spellbook X = invX + invW
             float awpScale = Hud.CharacterAwp.Scale(size.Y);
             float infoRailScale = Hud.InfoRailLayout.Scale(size.Y);
+            if (!UsesDs2Hud)
+            {
             const int AwpAnchorX = 87; // gas-x where the AWP ends + rail begins
             int paperdollX = (int)System.Math.Round(AwpAnchorX * awpScale);
             int paperdollW = (int)System.Math.Round(Hud.InfoRailLayout.Pane1.W * infoRailScale);
@@ -44579,6 +44693,11 @@ void main()
                     _iconRenderer, spellClose, ResolveSpellInventoryIcon,
                     resolveCommonChrome: GetCommonTexture,
                     rowBox: TryGetGuiTexture("b_gui_ig_mnu_sb_box"));
+            }
+            }
+            else if (Ds2CharacterOpen)
+            {
+                DrawDs2CharacterScreen(size.X, size.Y);
             }
 
             // SC-MSG-STRIP — DS1's top-center message strip (ref text.bmp /
