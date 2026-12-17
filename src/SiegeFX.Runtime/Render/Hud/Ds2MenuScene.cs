@@ -24,24 +24,54 @@ internal sealed partial class Ds2MenuScene : IDisposable
     readonly Dictionary<string, GlTexture?> _textures = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> _fontsRegistered = new(StringComparer.OrdinalIgnoreCase);
     readonly Ds2UiRect _infoBar;
+    readonly Ds2PanelRenderer? _panelRenderer;
+    readonly Ds2OptionsMenu? _ds2Options;
+    readonly Ds2FrontendFlow? _frontend;
+    readonly OptionsMenuPanel? _optionsPanel;
+    readonly Action? _openOptions;
+    readonly Action? _applyStagedAudio;
 
     public Ds2MenuController Controller => _controller;
+    public Ds2FrontendFlow? Frontend => _frontend;
     public int WidgetCount => _doc.Widgets.Count;
     public int TextureCount => _textures.Count(kv => kv.Value is not null);
     public int FontCount => _fontsRegistered.Count;
+    public GameDifficulty SelectedDifficulty => _frontend?.SelectedDifficulty ?? GameDifficulty.Normal;
+    public string SelectedHeroTemplate => _frontend?.SelectedHeroTemplate ?? "hero_human_male";
+    public string SelectedHeroName => _frontend?.HeroName ?? "";
 
-    public Ds2MenuScene(GL gl, AssetResolver resolver, byte[] mainMenuGas)
+    public Ds2MenuScene(GL gl, AssetResolver resolver, byte[] mainMenuGas,
+        OptionsMenuPanel? optionsPanel = null, Func<string, byte[]?>? pathLoader = null,
+        Action? openOptions = null, Action? applyStagedAudio = null)
     {
         _gl = gl;
         _resolver = resolver;
         _doc = Ds2UiDocument.Load(mainMenuGas);
         _controller = new Ds2MenuController(_doc);
         _infoBar = ComputeInfoBar(_doc);
+        _optionsPanel = optionsPanel;
+        _openOptions = openOptions;
+        _applyStagedAudio = applyStagedAudio;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { BackdropTexture };
         foreach (var w in _doc.Widgets)
             foreach (var n in new[] { w.Texture, w.HoverTexture, w.DownTexture, w.UpTexture, w.DisabledTexture })
                 if (!string.IsNullOrWhiteSpace(n)) names.Add(n);
         foreach (var name in names) _textures[name] = LoadTexture(name);
+        if (pathLoader is null) return;
+        try
+        {
+            _panelRenderer = new Ds2PanelRenderer(gl, resolver, pathLoader);
+            _frontend = new Ds2FrontendFlow(_panelRenderer.Library, pathLoader);
+            _ds2Options = new Ds2OptionsMenu(_panelRenderer);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"  [ds2-frontend] init failed: {ex.Message}");
+            _panelRenderer?.Dispose();
+            _panelRenderer = null;
+            _frontend = null;
+            _ds2Options = null;
+        }
     }
 
     static Ds2UiRect ComputeInfoBar(Ds2UiDocument doc)
@@ -92,10 +122,17 @@ internal sealed partial class Ds2MenuScene : IDisposable
             fallback ??= font;
         }
         fallback ??= BitmapFont.TryLoadHud(_resolver, "12p");
-        if (fallback is null) return;
-        foreach (var name in names)
-            if (!_fontsRegistered.Contains(name)) { text.AddFontVariant(name, fallback); _fontsRegistered.Add(name); }
-        if (!text.HasFont) text.SetFont(fallback);
+        if (fallback is not null)
+        {
+            foreach (var name in names)
+                if (!_fontsRegistered.Contains(name)) { text.AddFontVariant(name, fallback); _fontsRegistered.Add(name); }
+            if (!text.HasFont) text.SetFont(fallback);
+        }
+        if (_panelRenderer is null) return;
+        var docs = new List<Ds2PanelDocument>();
+        if (_frontend is not null) docs.AddRange(_frontend.Documents);
+        if (_ds2Options is not null) docs.AddRange(_ds2Options.Documents);
+        _panelRenderer.PrepareText(text, docs);
     }
 
     GlTexture? Tex(string? name) =>
@@ -105,5 +142,6 @@ internal sealed partial class Ds2MenuScene : IDisposable
     {
         foreach (var t in _textures.Values) t?.Dispose();
         _textures.Clear();
+        _panelRenderer?.Dispose();
     }
 }
