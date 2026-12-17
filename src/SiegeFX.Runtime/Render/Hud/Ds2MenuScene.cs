@@ -20,6 +20,7 @@ internal sealed partial class Ds2MenuScene : IDisposable
     readonly GL _gl;
     readonly AssetResolver _resolver;
     readonly Ds2UiDocument _doc;
+    readonly Ds2Menu3DScene? _scene3d;
     readonly Ds2MenuController _controller;
     readonly Dictionary<string, GlTexture?> _textures = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> _fontsRegistered = new(StringComparer.OrdinalIgnoreCase);
@@ -34,6 +35,8 @@ internal sealed partial class Ds2MenuScene : IDisposable
     public Ds2MenuController Controller => _controller;
     public Ds2FrontendFlow? Frontend => _frontend;
     public int WidgetCount => _doc.Widgets.Count;
+    public bool Scene3DActive => _scene3d is not null;
+    public string Scene3DSummary => _scene3d?.Summary ?? "fallback b_gui_fe_mn_back02";
     public int TextureCount => _textures.Count(kv => kv.Value is not null);
     public int FontCount => _fontsRegistered.Count;
     public GameDifficulty SelectedDifficulty => _frontend?.SelectedDifficulty ?? GameDifficulty.Normal;
@@ -57,6 +60,7 @@ internal sealed partial class Ds2MenuScene : IDisposable
             foreach (var n in new[] { w.Texture, w.HoverTexture, w.DownTexture, w.UpTexture, w.DisabledTexture })
                 if (!string.IsNullOrWhiteSpace(n)) names.Add(n);
         foreach (var name in names) _textures[name] = LoadTexture(name);
+        _scene3d = Ds2Menu3DScene.TryCreate(gl, resolver, pathLoader);
         if (pathLoader is null) return;
         try
         {
@@ -140,6 +144,7 @@ internal sealed partial class Ds2MenuScene : IDisposable
 
     public void Dispose()
     {
+        _scene3d?.Dispose();
         foreach (var t in _textures.Values) t?.Dispose();
         _textures.Clear();
         _panelRenderer?.Dispose();

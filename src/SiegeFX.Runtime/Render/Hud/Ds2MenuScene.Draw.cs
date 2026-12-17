@@ -10,10 +10,14 @@ internal sealed partial class Ds2MenuScene
         _controller.Tick(dt);
         var layout = Ds2UiLayout.ForMenu(vw, vh);
         int ts = Math.Max(1, (int)MathF.Round(layout.Scale));
+        _scene3d?.Draw(vw, vh, dt);
         text.BeginPass();
-        bars.DrawRect(vw, vh, 0, 0, vw, vh, new Vector4(0.02f, 0.01f, 0.01f, 1f));
-        if (Tex(BackdropTexture) is { } bg)
-            icons.DrawIcon(vw, vh, bg, 0, 0, vw, vh, White);
+        if (_scene3d is null)
+        {
+            bars.DrawRect(vw, vh, 0, 0, vw, vh, new Vector4(0.02f, 0.01f, 0.01f, 1f));
+            if (Tex(BackdropTexture) is { } bg)
+                icons.DrawIcon(vw, vh, bg, 0, 0, vw, vh, White);
+        }
         var screen = ActiveScreen;
         foreach (var w in _doc.Widgets)
         {

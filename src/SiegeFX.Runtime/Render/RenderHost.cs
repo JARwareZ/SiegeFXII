@@ -56,6 +56,7 @@ public sealed partial class RenderHost : IDisposable
     private TankFile? _ds2MenuLogicTank;
     private TankFile? _ds2MenuObjectsTank;
     private TankFile? _ds2MenuLanguageTank;
+    private TankFile? _ds2MenuTerrainTank;
     // DS2 in-game HUD (data_bar + character_awp) on the DS2 play path.
     private Hud.Ds2Hud? _ds2Hud;
     private bool _ds2HudTried;
@@ -15640,12 +15641,16 @@ void main()
         var logicPath = Path.Combine(ds2ResourcesDir, "Logic.ds2res");
         var objectsPath = Path.Combine(ds2ResourcesDir, "Objects.ds2res");
         var languagePath = Path.Combine(ds2ResourcesDir, "Language.ds2res");
+        var terrainPath = Path.Combine(ds2ResourcesDir, "Terrain.ds2res");
         try
         {
             _ds2MenuLogicTank = TankFile.Open(logicPath);
             _ds2MenuObjectsTank = TankFile.Open(objectsPath);
             if (File.Exists(languagePath)) _ds2MenuLanguageTank = TankFile.Open(languagePath);
+            if (File.Exists(terrainPath)) _ds2MenuTerrainTank = TankFile.Open(terrainPath);
             var resolver = new SiegeFX.Core.Assets.AssetResolver();
+            if (_ds2MenuTerrainTank is not null)
+                resolver.Add(new TankReader(_ds2MenuTerrainTank), "Terrain.ds2res");
             resolver.Add(new TankReader(_ds2MenuObjectsTank), "Objects.ds2res");
             if (_ds2MenuLanguageTank is not null)
                 resolver.Add(new TankReader(_ds2MenuLanguageTank), "Language.ds2res");
@@ -15673,7 +15678,7 @@ void main()
             _ds2DebugShotPath = Environment.GetEnvironmentVariable("SIEGEFX_DS2_SCREENSHOT");
             if (!string.IsNullOrWhiteSpace(_ds2DebugShotPath)) _ds2DebugShotFrames = 4;
             Console.WriteLine($"[ds2] menu: parsed main_menu.gas: {_ds2Menu.WidgetCount} widgets, {_ds2Menu.Controller.ActionableCount} actionable buttons");
-            Console.WriteLine($"[ds2] menu: scene active — {_ds2Menu.TextureCount} DS2 textures, {_ds2Menu.FontCount} DS2 fonts; background=b_gui_fe_mn_back02, panel=b_gui_fe_mn_main-bk, logo=b_gui_fe_mn_logo");
+            Console.WriteLine($"[ds2] menu: scene active — {_ds2Menu.TextureCount} DS2 textures, {_ds2Menu.FontCount} DS2 fonts; 3D={(_ds2Menu.Scene3DActive ? "active" : "fallback")} ({_ds2Menu.Scene3DSummary}); 2D panel=b_gui_fe_mn_main-bk, logo=b_gui_fe_mn_logo, fallback backdrop=b_gui_fe_mn_back02");
             Console.WriteLine($"[ds2] menu: Single Player opens the real frontend screens; SIEGEFX_DS2_SKIP_MENU=1 bypasses the menu");
         }
         catch (Exception ex)
@@ -15739,6 +15744,7 @@ void main()
         _ds2MenuLogicTank?.Dispose(); _ds2MenuLogicTank = null;
         _ds2MenuObjectsTank?.Dispose(); _ds2MenuObjectsTank = null;
         _ds2MenuLanguageTank?.Dispose(); _ds2MenuLanguageTank = null;
+        _ds2MenuTerrainTank?.Dispose(); _ds2MenuTerrainTank = null;
     }
 
     private void LoadBootMode(string ds1Resources, bool noVideo)

@@ -36,7 +36,7 @@ internal sealed partial class Ds2Menu3DScene : IDisposable
         _shader = shader;
     }
 
-    string Summary =>
+    public string Summary =>
         $"models={ModelCount} skinned={SkinnedModelCount} textures={TextureCount} " +
         $"lights={LightCount} fire_frames={FireFrameCount}";
 
