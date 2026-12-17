@@ -3769,16 +3769,25 @@ public sealed partial class RenderHost : IDisposable
     private void FireChapterCard(string chapterKey)
     {
         if (!_chaptersShown.Add(chapterKey)) return;
-        // "chapter_7" → the authored two-digit card art b_gui_nis_ch07.
-        int us = chapterKey.LastIndexOf('_');
-        if (us < 0 || !int.TryParse(chapterKey[(us + 1)..], out var num)) return;
-        var tex = TryGetGuiTexture($"b_gui_nis_ch{num:00}");
-        if (tex is null)
+        if (UsesDs2Hud)
         {
-            Console.WriteLine($"[chapter] '{chapterKey}' card art b_gui_nis_ch{num:00} missing");
-            return;
+            _chapterCardTex = null;
+            _chapterKey = chapterKey;
         }
-        _chapterCardTex = tex;
+        else
+        {
+            // "chapter_7" → DS1 authored art b_gui_nis_ch07.
+            int us = chapterKey.LastIndexOf('_');
+            if (us < 0 || !int.TryParse(chapterKey[(us + 1)..], out var num)) return;
+            var tex = TryGetGuiTexture($"b_gui_nis_ch{num:00}");
+            if (tex is null)
+            {
+                Console.WriteLine($"[chapter] '{chapterKey}' card art b_gui_nis_ch{num:00} missing");
+                return;
+            }
+            _chapterCardTex = tex;
+            _chapterKey = chapterKey;
+        }
         _chapterTitleRemaining = ChapterTitleSeconds;
         // SC-CHAPTER-PRESENT — the authored interstitial dressing: a quick
         // screen dip under the card (interface_fade) and the chapter sting
@@ -5795,6 +5804,7 @@ public sealed partial class RenderHost : IDisposable
     // fade window (authored rect 181,111,437,367 on the 640×480 UI plane).
     // Comes up full, holds a beat, then slowly fades (~4-5s per user eyes).
     private GlTexture? _chapterCardTex;
+    private string _chapterKey = "";
     private float _chapterTitleRemaining;
     private const float ChapterTitleSeconds = 5f;
     private const float ChapterTitleFadeSeconds = 4f;
@@ -19423,8 +19433,17 @@ void main()
                 // authored art carries the text: b_gui_nis_ch01 = "Chapter 1:
                 // Stonebridge". Later chapters (ch02..) fire when their
                 // regions become reachable.
-                _chapterCardTex = TryGetGuiTexture("b_gui_nis_ch01");
-                _chapterTitleRemaining = _chapterCardTex is not null ? ChapterTitleSeconds : 0f;
+                if (UsesDs2Hud)
+                {
+                    _chapterCardTex = null;
+                    _chapterKey = "chapter_1";
+                    _chapterTitleRemaining = ChapterTitleSeconds;
+                }
+                else
+                {
+                    _chapterCardTex = TryGetGuiTexture("b_gui_nis_ch01");
+                    _chapterTitleRemaining = _chapterCardTex is not null ? ChapterTitleSeconds : 0f;
+                }
             }
             return;
         }
@@ -44559,7 +44578,17 @@ void main()
             // to read" backdrop — with the lines LEFT-ALIGNED inside it,
             // parchment ink, stacked newest-last. Carries screenshot
             // confirmations, skill/attribute level-ups, and quest notices.
-            if (_gameMessages.Count > 0 && _barRenderer is not null)
+            if (UsesDs2Hud)
+            {
+                if (_gameMessages.Count > 0 && _textRenderer is not null
+                    && EnsureDs2OverlayHud() is { } ds2Msg)
+                {
+                    var live = _gameMessages
+                        .Select(m => (m.Text, MathF.Min(1f, m.Remaining / 0.8f))).ToList();
+                    ds2Msg.DrawMessages(_iconRenderer, _textRenderer, size.X, size.Y, live);
+                }
+            }
+            else if (_gameMessages.Count > 0 && _barRenderer is not null)
             {
                 float hs = Hud.HudScale.Hud(size.Y);
                 int fscale = Math.Max(1, (int)MathF.Round(hs));
@@ -44627,20 +44656,24 @@ void main()
             // linear fade over the last ChapterTitleFadeSeconds. Sized from
             // the authored 256px window on the 640×480 UI plane, centered at
             // the authored spot (~screen center).
-            if (_chapterTitleRemaining > 0f && _chapterCardTex is not null
-                && _iconRenderer is not null)
+            if (_chapterTitleRemaining > 0f)
             {
                 float a = MathF.Min(1f, _chapterTitleRemaining / ChapterTitleFadeSeconds);
-                // Scale with the SHARED clamped HUD scale (BaseMax cap + the
-                // user's UI-Scale knob) — raw vh/480 blew the 256px art up
-                // fuzzy on 1440p/4K and ignored the knob every other HUD
-                // element honors.
-                float hs = Hud.HudScale.Hud(size.Y);
-                int side = (int)MathF.Round(256f * hs);
-                int cx = (size.X - side) / 2;
-                int cy = (int)MathF.Round(size.Y * (239f / 480f)) - side / 2;
-                _iconRenderer.DrawIcon(size.X, size.Y, _chapterCardTex, cx, cy, side, side,
-                    new Vector4(1f, 1f, 1f, a));
+                if (UsesDs2Hud)
+                {
+                    if (_iconRenderer is not null && _textRenderer is not null)
+                        EnsureDs2OverlayHud()?.DrawChapterMessage(
+                            _iconRenderer, _textRenderer, size.X, size.Y, _chapterKey, a);
+                }
+                else if (_chapterCardTex is not null && _iconRenderer is not null)
+                {
+                    float hs = Hud.HudScale.Hud(size.Y);
+                    int side = (int)MathF.Round(256f * hs);
+                    int cx = (size.X - side) / 2;
+                    int cy = (int)MathF.Round(size.Y * (239f / 480f)) - side / 2;
+                    _iconRenderer.DrawIcon(size.X, size.Y, _chapterCardTex, cx, cy, side, side,
+                        new Vector4(1f, 1f, 1f, a));
+                }
             }
 
             // DS1 save-confirmation banner — a dark status bar near the top
@@ -44652,6 +44685,13 @@ void main()
             {
                 _ds2SaveLoad.DrawQuickSave(ds2QuickR, _iconRenderer, _textRenderer,
                     size.X, size.Y, Math.Clamp(_ds2QuickSaveTimer / 0.3f, 0f, 1f));
+            }
+            else if (UsesDs2Hud && _saveToastRemaining > 0f && _saveToastText.Length > 0)
+            {
+                if (_textRenderer is not null)
+                    EnsureDs2OverlayHud()?.DrawSaveToast(_iconRenderer, _textRenderer,
+                        size.X, size.Y, _saveToastText,
+                        MathF.Min(1f, _saveToastRemaining / 0.8f));
             }
             else if (_saveToastRemaining > 0f && _barRenderer is not null && _saveToastText.Length > 0)
             {
