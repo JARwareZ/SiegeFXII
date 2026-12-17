@@ -58,6 +58,7 @@ public sealed partial class RenderHost : IDisposable
     // Authentic DS2 modal panels (GAS chrome + DS2 textures/fonts).
     private Hud.Ds2PanelRenderer? _ds2PanelRenderer;
     private Hud.Ds2InGameMenu? _ds2InGameMenu;
+    private Hud.Ds2DefeatVictory? _ds2Overlays;
     private bool _ds2PanelsTried;
     private (string L1, string L2)? _ds2PauseNotice;
 
@@ -14838,6 +14839,7 @@ void main()
         {
             _ds2PanelRenderer = new Hud.Ds2PanelRenderer(_gl, _playResolver);
             _ds2InGameMenu = new Hud.Ds2InGameMenu(_ds2PanelRenderer);
+            _ds2Overlays = new Hud.Ds2DefeatVictory(_ds2PanelRenderer);
             PrepareDs2PanelFonts();
             Console.WriteLine($"[ds2-ui] renderer ready: {_ds2PanelRenderer.TextureCount} cached DS2 textures, " +
                               $"{_ds2PanelRenderer.FontCount} DS2 fonts");
@@ -14854,6 +14856,7 @@ void main()
         if (_ds2PanelRenderer is null || _textRenderer is null) return;
         var docs = new List<Hud.Ds2PanelDocument>();
         if (_ds2InGameMenu is not null) docs.AddRange(_ds2InGameMenu.Documents);
+        if (_ds2Overlays is not null) docs.AddRange(_ds2Overlays.Documents);
         _ds2PanelRenderer.PrepareText(_textRenderer, docs);
     }
 
@@ -28540,6 +28543,12 @@ void main()
         if (!_victoryActive || _barRenderer is null || _textRenderer is null) return;
         _victoryTimer += (float)_frameDtSeconds;
         float dimT = Math.Clamp(_victoryTimer / 1.5f, 0f, 1f);
+        if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2Victory && _ds2Overlays is not null)
+        {
+            _ds2Overlays.DrawVictory(ds2Victory, _iconRenderer, _textRenderer, vw, vh, dimT,
+                out _victoryOkRect, out _victoryXRect);
+            return;
+        }
         float alpha = 0.45f * dimT;
         var dimTex = TryGetGuiTexture("b_gui_cmn_textbox_bg");
         if (dimTex is not null && _iconRenderer is not null)
@@ -28863,7 +28872,15 @@ void main()
     private void DrawDefeatOverlay(int vw, int vh)
     {
         if (_defeatPhase == DefeatPhase.None || _barRenderer is null || _textRenderer is null) return;
-
+        if (UsesDs2Hud && EnsureDs2PanelRenderer() is { } ds2Defeat && _ds2Overlays is not null)
+        {
+            float ds2Dim = _defeatPhase == DefeatPhase.Dimming
+                ? Math.Clamp(_defeatTimer / 1.5f, 0f, 1f) : 1f;
+            _ds2Overlays.DrawDefeat(ds2Defeat, _iconRenderer, _textRenderer, vw, vh,
+                ds2Dim, DefeatDialogActive, InMultiplayerGame, _defeatHover, _defeatPressed,
+                _defeatButtons);
+            return;
+        }
         float s = Hud.HudScale.Modal(vw, vh);
         int dx = (vw - (int)(640 * s)) / 2;
         int dy = (vh - (int)(480 * s)) / 2;
